@@ -119,6 +119,17 @@ export class ProjectStore {
   async createProject(key: string, name: string, description = ''): Promise<void> {
     const r = await this.rpc.project.createProject({ key, name, description });
     if (!r.project) return;
+    if (!this.ready()) {
+      // The list never loaded (Settings is reachable after a failed load), so fetch it
+      // rather than showing the new project alone; then switch to the new one.
+      try {
+        localStorage.setItem(KEY, r.project.id);
+      } catch {
+        /* ignore; init() then picks the first project */
+      }
+      await this.init();
+      return;
+    }
     this.projects.update((l) => [...l, r.project!]);
     await this.select(r.project.id);
   }
