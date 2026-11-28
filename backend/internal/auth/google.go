@@ -116,9 +116,10 @@ func randomHex(n int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-func (g *Google) flowCookie(value string, maxAge int) *http.Cookie {
+// flowCookie is named per state, so two tabs signing in at once don't overwrite each other's verifier.
+func (g *Google) flowCookie(state, value string, maxAge int) *http.Cookie {
 	return &http.Cookie{
-		Name: flowCookie, Value: value, Path: "/auth/google", MaxAge: maxAge,
+		Name: flowCookie + "_" + state, Value: value, Path: "/auth/google", MaxAge: maxAge,
 		HttpOnly: true, Secure: g.secure, SameSite: http.SameSiteLaxMode,
 	}
 }
@@ -131,7 +132,7 @@ func (g *Google) login(w http.ResponseWriter, r *http.Request) {
 	}
 	verifier := oauth2.GenerateVerifier()
 	// state and PKCE verifier travel in a short-lived HttpOnly cookie bound to this browser.
-	http.SetCookie(w, g.flowCookie(state+"."+verifier, int(flowTTL.Seconds())))
+	http.SetCookie(w, g.flowCookie(state, state+"."+verifier, int(flowTTL.Seconds())))
 	http.Redirect(w, r, g.cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier),
 		oauth2.SetAuthURLParam("prompt", "select_account")), http.StatusFound)
 }
@@ -149,15 +150,24 @@ func (g *Google) callback(w http.ResponseWriter, r *http.Request) {
 	if g.client != nil {
 		ctx = context.WithValue(ctx, oauth2.HTTPClient, g.client)
 	}
+	qstate := r.URL.Query().Get("state")
+	if !validState(qstate) { // also keeps arbitrary text out of the cookie name we look up
+		if e := r.URL.Query().Get("error"); e != "" { // a refusal may come back without a usable state
+			g.fail(w, r, "denied", fmt.Errorf("google returned %q", e))
+			return
+		}
+		g.fail(w, r, "state", errors.New("malformed state"))
+		return
+	}
 	// The flow cookie is single-use.
-	cookie, cerr := r.Cookie(flowCookie)
-	http.SetCookie(w, g.flowCookie("", -1))
+	cookie, cerr := r.Cookie(flowCookie + "_" + qstate)
+	http.SetCookie(w, g.flowCookie(qstate, "", -1))
 	if e := r.URL.Query().Get("error"); e != "" {
 		g.fail(w, r, "denied", fmt.Errorf("google returned %q", e))
 		return
 	}
 	state, verifier, ok := strings.Cut(cookieValue(cookie, cerr), ".")
-	if !ok || state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(r.URL.Query().Get("state"))) != 1 {
+	if !ok || state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(qstate)) != 1 {
 		g.fail(w, r, "state", errors.New("state mismatch"))
 		return
 	}
@@ -180,6 +190,10 @@ func (g *Google) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID, err := g.upsertUser(ctx, ui)
+	if errors.Is(err, ErrAccountConflict) {
+		g.fail(w, r, "conflict", err)
+		return
+	}
 	if err != nil {
 		g.fail(w, r, "server", err)
 		return
@@ -191,6 +205,14 @@ func (g *Google) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Add("Set-Cookie", CookieHeader(token, expires, g.secure))
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func validState(s string) bool {
+	if len(s) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
 }
 
 func cookieValue(c *http.Cookie, err error) string {
@@ -226,17 +248,21 @@ func (g *Google) upsertUser(ctx context.Context, ui *userInfo) (string, error) {
 	var id string
 	err := g.store.QueryRow(ctx, `SELECT id FROM users WHERE google_sub = ?`, ui.Sub).Scan(&id)
 	if err == nil {
-		_, err = g.store.Exec(ctx, `UPDATE users SET name = ?, avatar_url = ? WHERE id = ?`, nameOr(ui), ui.Picture, id)
+		_, err = g.store.Exec(ctx, `UPDATE users SET name = ?, avatar_url = COALESCE(NULLIF(?, ''), avatar_url) WHERE id = ?`, nameOr(ui), ui.Picture, id)
 		return id, err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	err = g.store.QueryRow(ctx, `SELECT id FROM users WHERE email = ?`, ui.Email).Scan(&id)
+	var existingSub string
+	err = g.store.QueryRow(ctx, `SELECT id, google_sub FROM users WHERE email = ?`, ui.Email).Scan(&id, &existingSub)
 	switch {
 	case err == nil:
-		_, err = g.store.Exec(ctx, `UPDATE users SET google_sub = ?, name = ?, avatar_url = ? WHERE id = ?`, ui.Sub, nameOr(ui), ui.Picture, id)
-		return id, err
+		// An address already bound to a different Google account must not be taken over (recycled/reassigned emails).
+		if existingSub != "" && existingSub != ui.Sub {
+			return "", ErrAccountConflict
+		}
+		return id, g.linkExisting(ctx, id, ui)
 	case !errors.Is(err, sql.ErrNoRows):
 		return "", err
 	}
@@ -245,6 +271,26 @@ func (g *Google) upsertUser(ctx context.Context, ui *userInfo) (string, error) {
 		`INSERT INTO users (id, email, password_hash, name, avatar_url, google_sub, created_at) VALUES (?, ?, '', ?, ?, ?, ?)`,
 		id, ui.Email, nameOr(ui), ui.Picture, ui.Sub, time.Now().UTC().Format(time.RFC3339))
 	return id, err
+}
+
+// ErrAccountConflict means the email belongs to a user already linked to another Google account.
+var ErrAccountConflict = errors.New("email is linked to a different Google account")
+
+// linkExisting binds a pre-existing (e.g. password-era) account to this Google identity. Whoever held that
+// account before may not be the Google account's owner, so its sessions are revoked and its password cleared.
+func (g *Google) linkExisting(ctx context.Context, id string, ui *userInfo) error {
+	tx, err := g.store.BeginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(ctx, `UPDATE users SET google_sub = ?, name = ?, avatar_url = COALESCE(NULLIF(?, ''), avatar_url), password_hash = '' WHERE id = ?`, ui.Sub, nameOr(ui), ui.Picture, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func nameOr(ui *userInfo) string {
