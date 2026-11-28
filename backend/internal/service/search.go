@@ -323,49 +323,29 @@ func (d *Deps) loadIssueDoc(ctx context.Context, id string) (*issueDoc, error) {
 // Going through the worker keeps updates ordered with live edits, so a stale snapshot can never overwrite
 // a newer upsert or resurrect a deleted issue.
 func (d *Deps) ReindexAll(ctx context.Context) {
-	rows, err := d.Store.Query(ctx, `SELECT id FROM issues`)
+	// A partial id list would make live issues look orphaned below, so any read error stops the run.
+	ids, err := d.ids(ctx, `SELECT id FROM issues`)
 	if err != nil {
 		log.Printf("search reindex: %v", err)
 		return
 	}
-	var ids []string
 	inDB := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-			inDB[id] = true
-		}
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		// A partial id list would make live issues look orphaned below, so stop here.
-		log.Printf("search reindex: %v", err)
-		return
+	for _, id := range ids {
+		inDB[id] = true
 	}
 	for _, id := range ids {
 		d.SyncIssue(id)
 	}
 	log.Printf("search reindex: queued %d issues", len(ids))
 
+	pids, err := d.ids(ctx, `SELECT id FROM projects`)
+	if err != nil {
+		log.Printf("search reindex: %v", err)
+		return
+	}
 	projects := map[string]bool{}
-	prows, err := d.Store.Query(ctx, `SELECT id FROM projects`)
-	if err != nil {
-		log.Printf("search reindex: %v", err)
-		return
-	}
-	for prows.Next() {
-		var id string
-		if prows.Scan(&id) == nil {
-			projects[id] = true
-		}
-	}
-	err = prows.Err()
-	prows.Close()
-	if err != nil {
-		log.Printf("search reindex: %v", err)
-		return
+	for _, id := range pids {
+		projects[id] = true
 	}
 	docs, err := d.Search.listDocs(ctx)
 	if err != nil {
@@ -382,4 +362,22 @@ func (d *Deps) ReindexAll(ctx context.Context) {
 	if orphans > 0 {
 		log.Printf("search reindex: removing %d orphaned documents", orphans)
 	}
+}
+
+// ids runs a query returning one string column and collects it; any scan or iteration error fails it.
+func (d *Deps) ids(ctx context.Context, query string) ([]string, error) {
+	rows, err := d.Store.Query(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }

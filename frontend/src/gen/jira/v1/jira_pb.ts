@@ -1781,8 +1781,9 @@ export type MoveIssueResponse = Message<"jira.v1.MoveIssueResponse"> & {
   issue?: Issue | undefined;
 
   /**
-   * True when ranks ran out of precision and every issue in the project was renumbered; the client's
-   * cached ranks are stale, so it must reload.
+   * True when ranks in the target list ran out of precision and that sprint (or the backlog) was
+   * renumbered; the client's cached ranks for it are stale, so it must reload. Ranks are only comparable
+   * within one sprint and may repeat across sprints.
    *
    * @generated from field: bool rebalanced = 2;
    */

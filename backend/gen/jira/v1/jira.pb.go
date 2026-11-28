@@ -4134,8 +4134,9 @@ func (x *MoveIssueRequest) GetRank() float64 {
 type MoveIssueResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Issue *Issue                 `protobuf:"bytes,1,opt,name=issue,proto3" json:"issue,omitempty"`
-	// True when ranks ran out of precision and every issue in the project was renumbered; the client's
-	// cached ranks are stale, so it must reload.
+	// True when ranks in the target list ran out of precision and that sprint (or the backlog) was
+	// renumbered; the client's cached ranks for it are stale, so it must reload. Ranks are only comparable
+	// within one sprint and may repeat across sprints.
 	Rebalanced    bool `protobuf:"varint,2,opt,name=rebalanced,proto3" json:"rebalanced,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

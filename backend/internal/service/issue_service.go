@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -133,24 +134,23 @@ func (s *IssueService) getIssue(ctx context.Context, id string) (*jirav1.Issue, 
 // per-project rules checked inside them (one-level tree, closed sprints, rank gaps) see each other's
 // committed work instead of racing past each other on Postgres. SQLite serializes writers anyway.
 func lockProject(ctx context.Context, tx *db.Tx, projectID string) error {
-	res, err := tx.Exec(ctx, `UPDATE projects SET issue_seq = issue_seq WHERE id = ?`, projectID)
-	if err != nil {
-		return errInternal(err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound("project")
-	}
-	return nil
+	return lockRow(ctx, tx, "project", `UPDATE projects SET issue_seq = issue_seq WHERE id = ?`, projectID)
 }
 
 // lockProjectOfIssue is lockProject for the project an issue belongs to.
 func lockProjectOfIssue(ctx context.Context, tx *db.Tx, issueID string) error {
-	res, err := tx.Exec(ctx, `UPDATE projects SET issue_seq = issue_seq WHERE id = (SELECT project_id FROM issues WHERE id = ?)`, issueID)
+	return lockRow(ctx, tx, "issue", `UPDATE projects SET issue_seq = issue_seq WHERE id = (SELECT project_id FROM issues WHERE id = ?)`, issueID)
+}
+
+// lockRow runs a no-op UPDATE as a row lock (Postgres) / write lock (SQLite) and reports NotFound(what)
+// when it matched nothing, so it doubles as the existence check.
+func lockRow(ctx context.Context, tx *db.Tx, what, update string, args ...any) error {
+	res, err := tx.Exec(ctx, update, args...)
 	if err != nil {
 		return errInternal(err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return errNotFound("issue")
+		return errNotFound(what)
 	}
 	return nil
 }
@@ -159,12 +159,8 @@ func lockProjectOfIssue(ctx context.Context, tx *db.Tx, issueID string) error {
 // tx; call lockProjectOfIssue first. Edits to one issue therefore serialize, and the old values written to issue_history, which burndown
 // replays, are the values actually replaced rather than a stale read from before a concurrent edit.
 func lockIssue(ctx context.Context, tx *db.Tx, id string) (*jirav1.Issue, error) {
-	res, err := tx.Exec(ctx, `UPDATE issues SET updated_at = updated_at WHERE id = ?`, id)
-	if err != nil {
-		return nil, errInternal(err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, errNotFound("issue")
+	if err := lockRow(ctx, tx, "issue", `UPDATE issues SET updated_at = updated_at WHERE id = ?`, id); err != nil {
+		return nil, err
 	}
 	list, err := queryIssues(ctx, tx, `WHERE i.id = ?`, id)
 	if err != nil {
@@ -213,7 +209,7 @@ func (s *IssueService) ListIssues(ctx context.Context, req *connect.Request[jira
 	if m.OpenSprintsOnly {
 		conds = append(conds, `(i.type = 'EPIC' OR i.sprint_id IS NULL OR i.sprint_id IN (SELECT id FROM sprints WHERE status <> 'CLOSED'))`)
 	}
-	order := "i.rank, i.created_at"
+	order := "i.rank, i.created_at, i.id" // id makes offset pages deterministic: ranks repeat across sprints
 	q := strings.TrimSpace(m.Search)
 	if q != "" {
 		like := "%" + strings.ToLower(escapeLike(q)) + "%"
@@ -936,8 +932,11 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 			q += ` AND status_id = ?`
 			args = append(args, newStatus)
 		}
-		q += ` AND rank > ? AND rank < ?`
-		args = append(args, newRank-minRankGap, newRank+minRankGap)
+		// The window grows with the rank: at large magnitudes float64 steps exceed minRankGap, and a fixed
+		// window would be empty and miss even exact ties.
+		gap := max(minRankGap, math.Abs(newRank)*1e-9)
+		q += ` AND rank >= ? AND rank <= ?`
+		args = append(args, newRank-gap, newRank+gap)
 		var crowded int
 		if err := tx.QueryRow(ctx, q, args...).Scan(&crowded); err != nil {
 			return nil, errInternal(err)

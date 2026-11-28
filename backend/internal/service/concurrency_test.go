@@ -148,3 +148,43 @@ func TestConcurrentRebalancingMoves(t *testing.T) {
 		}
 	}
 }
+
+// Deleting the last two statuses at once must leave one: the "at least one status" check runs under the
+// project lock.
+func TestConcurrentStatusDeletesKeepOne(t *testing.T) {
+	e := setup(t)
+	projects := jirav1connect.NewProjectServiceClient(e.authed(), e.url)
+	for round := 0; round < 5; round++ {
+		p, err := projects.CreateProject(e.ctx, connect.NewRequest(&jirav1.CreateProjectRequest{Key: fmt.Sprintf("ST%d", round), Name: "statuses"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sts, err := projects.ListStatuses(e.ctx, connect.NewRequest(&jirav1.ListStatusesRequest{ProjectId: p.Msg.Project.Id}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := sts.Msg.Statuses
+		for len(list) > 2 {
+			if _, err := projects.DeleteStatus(e.ctx, connect.NewRequest(&jirav1.DeleteStatusRequest{Id: list[0].Id})); err != nil {
+				t.Fatal(err)
+			}
+			list = list[1:]
+		}
+		var wg sync.WaitGroup
+		for _, st := range list {
+			wg.Add(1)
+			go func(id string) {
+				defer wg.Done()
+				_, _ = projects.DeleteStatus(e.ctx, connect.NewRequest(&jirav1.DeleteStatusRequest{Id: id}))
+			}(st.Id)
+		}
+		wg.Wait()
+		left, err := projects.ListStatuses(e.ctx, connect.NewRequest(&jirav1.ListStatusesRequest{ProjectId: p.Msg.Project.Id}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(left.Msg.Statuses) != 1 {
+			t.Fatalf("round %d: %d statuses left, want 1", round, len(left.Msg.Statuses))
+		}
+	}
+}

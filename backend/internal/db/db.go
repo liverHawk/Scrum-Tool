@@ -48,6 +48,15 @@ func Open(databaseURL string) (*Store, error) {
 		// the rest).
 		databaseURL = withPragma(databaseURL, "foreign_keys", "foreign_keys(1)")
 		databaseURL = withPragma(databaseURL, "busy_timeout", "busy_timeout(5000)")
+		// BEGIN IMMEDIATE takes the write lock up front (waiting via busy_timeout). A deferred transaction
+		// that reads before its first write gets SQLITE_BUSY at once if another writer slipped in.
+		if !strings.Contains(databaseURL, "_txlock=") {
+			if strings.Contains(databaseURL, "?") {
+				databaseURL += "&_txlock=immediate"
+			} else {
+				databaseURL += "?_txlock=immediate"
+			}
+		}
 	}
 
 	sqlDB, err := sql.Open(driverName, databaseURL)

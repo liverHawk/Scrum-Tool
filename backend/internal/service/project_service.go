@@ -324,17 +324,6 @@ func (s *ProjectService) DeleteStatus(ctx context.Context, req *connect.Request[
 		}
 		return nil, errInternal(err)
 	}
-	var used int
-	if err := s.Store.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE status_id = ?`, st.Id).Scan(&used); err != nil {
-		return nil, errInternal(err)
-	}
-	var total int
-	if err := s.Store.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_statuses WHERE project_id = ?`, st.ProjectId).Scan(&total); err != nil {
-		return nil, errInternal(err)
-	}
-	if total <= 1 {
-		return nil, errInvalid("a project needs at least one status")
-	}
 	tx, err := s.Store.BeginTx(ctx)
 	if err != nil {
 		return nil, errInternal(err)
@@ -342,6 +331,24 @@ func (s *ProjectService) DeleteStatus(ctx context.Context, req *connect.Request[
 	defer tx.Rollback()
 	if err := lockProject(ctx, tx, st.ProjectId); err != nil {
 		return nil, err
+	}
+	// Count under the lock: two deletes racing on the last two statuses, or a move into this status,
+	// must see each other.
+	var exists, used, total int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_statuses WHERE id = ?`, st.Id).Scan(&exists); err != nil {
+		return nil, errInternal(err)
+	}
+	if exists == 0 {
+		return nil, errNotFound("status")
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE status_id = ?`, st.Id).Scan(&used); err != nil {
+		return nil, errInternal(err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_statuses WHERE project_id = ?`, st.ProjectId).Scan(&total); err != nil {
+		return nil, errInternal(err)
+	}
+	if total <= 1 {
+		return nil, errInvalid("a project needs at least one status")
 	}
 	if used > 0 {
 		fb := req.Msg.FallbackStatusId

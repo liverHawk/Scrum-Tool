@@ -12,6 +12,7 @@ import { ProjectStore } from '../../core/project.store';
 import { Rpc, errorMessage } from '../../core/rpc.service';
 import { FIBONACCI, ISSUE_TYPES, PRIORITIES, PRIORITY_META, TYPE_META } from '../../core/ui';
 import { I18n, TPipe } from '../../core/i18n';
+import { keepOlderPages } from './keep-pages';
 
 const LINK_LABEL: Record<number, string> = {
   [LinkType.BLOCKS]: 'blocks',
@@ -365,7 +366,8 @@ export class IssueDialog {
 
   private async load(): Promise<void> {
     try {
-      this.data.set(await this.rpc.issue.getIssue({ id: this.input.issueId }));
+      const fresh = await this.rpc.issue.getIssue({ id: this.input.issueId });
+      this.data.set(keepOlderPages(this.data(), fresh));
     } catch (e) {
       this.error.set(errorMessage(e));
     }
@@ -477,7 +479,14 @@ export class IssueDialog {
     this.newComment = '';
     return this.run(() => this.rpc.issue.addComment({ issueId: this.input.issueId, body }));
   }
-  protected removeComment(c: Comment): Promise<void> { return this.run(() => this.rpc.issue.deleteComment({ id: c.id })); }
+  protected removeComment(c: Comment): Promise<void> {
+    // Drop it locally first: if it sits in an older page that the reload keeps, the reload won't remove it.
+    return this.run(async () => {
+      await this.rpc.issue.deleteComment({ id: c.id });
+      const d = this.data();
+      if (d) this.data.set({ ...d, comments: d.comments.filter((x) => x.id !== c.id) });
+    });
+  }
 
   protected async addLink(): Promise<void> {
     const typed = this.linkQuery().trim();
