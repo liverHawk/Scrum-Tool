@@ -262,6 +262,79 @@ func validateRefs(ctx context.Context, s *db.Store, projectID, statusID, sprintI
 	return check("issues", parentID, "parent issue")
 }
 
+// checkHierarchy enforces a one-level tree on an issue's final type/parent/epic: only sub-tasks have a
+// parent, that parent is a Story/Task/Bug, and an Epic belongs to no epic. With a single level, parent
+// cycles cannot form. id is empty for a new issue (it has no children yet).
+func checkHierarchy(ctx context.Context, s *db.Store, id, typ, parentID, epicID string) error {
+	if typ == "SUBTASK" && parentID == "" {
+		return errInvalid("a subtask requires parent_id")
+	}
+	if typ != "SUBTASK" && parentID != "" {
+		return errInvalid("only a subtask can have a parent")
+	}
+	if typ == "EPIC" && epicID != "" {
+		return errInvalid("an epic cannot belong to another epic")
+	}
+	if parentID != "" {
+		var pt string
+		if err := s.QueryRow(ctx, `SELECT type FROM issues WHERE id = ?`, parentID).Scan(&pt); err != nil {
+			if isNoRows(err) {
+				return errInvalid("parent issue does not exist")
+			}
+			return errInternal(err)
+		}
+		if pt == "SUBTASK" || pt == "EPIC" {
+			return errInvalid("a subtask's parent must be a story, task or bug")
+		}
+	}
+	if id == "" {
+		return nil
+	}
+	count := func(q string) (int, error) {
+		var n int
+		err := s.QueryRow(ctx, q, id).Scan(&n)
+		return n, err
+	}
+	if typ == "SUBTASK" || typ == "EPIC" {
+		n, err := count(`SELECT COUNT(*) FROM issues WHERE parent_id = ?`)
+		if err != nil {
+			return errInternal(err)
+		}
+		if n > 0 {
+			return errInvalid("an issue with subtasks cannot become an epic or a subtask")
+		}
+	}
+	if typ != "EPIC" {
+		n, err := count(`SELECT COUNT(*) FROM issues WHERE epic_id = ?`)
+		if err != nil {
+			return errInternal(err)
+		}
+		if n > 0 {
+			return errInvalid("move this epic's issues out of it before changing its type")
+		}
+	}
+	return nil
+}
+
+// checkSprintOpen rejects putting an issue into a closed sprint: its velocity is final and the backlog
+// no longer shows it, so the issue would silently disappear.
+func checkSprintOpen(ctx context.Context, s *db.Store, sprintID string) error {
+	if sprintID == "" {
+		return nil
+	}
+	var status string
+	if err := s.QueryRow(ctx, `SELECT status FROM sprints WHERE id = ?`, sprintID).Scan(&status); err != nil {
+		if isNoRows(err) {
+			return errInvalid("sprint does not exist")
+		}
+		return errInternal(err)
+	}
+	if status == "CLOSED" {
+		return errInvalid("cannot add an issue to a closed sprint")
+	}
+	return nil
+}
+
 func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jirav1.CreateIssueRequest]) (*connect.Response[jirav1.CreateIssueResponse], error) {
 	user, err := mustUser(ctx)
 	if err != nil {
@@ -289,6 +362,12 @@ func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jir
 		}
 	}
 	if err := validateRefs(ctx, s.Store, m.ProjectId, statusID, m.SprintId, m.EpicId, m.ParentId, m.AssigneeId); err != nil {
+		return nil, err
+	}
+	if err := checkHierarchy(ctx, s.Store, "", typ, m.ParentId, m.EpicId); err != nil {
+		return nil, err
+	}
+	if err := checkSprintOpen(ctx, s.Store, m.SprintId); err != nil {
 		return nil, err
 	}
 	prio := priorityToDB(m.Priority)
@@ -393,6 +472,18 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 		return nil, err
 	}
 
+	// A type change detaches what the new type cannot hold, unless the request sets it explicitly:
+	// leaving Sub-task drops the parent, becoming an Epic drops the epic.
+	if m.Type != nil && *m.Type != cur.Type {
+		empty := ""
+		if cur.Type == jirav1.IssueType_ISSUE_TYPE_SUBTASK && m.ParentId == nil && cur.ParentId != "" {
+			m.ParentId = &empty
+		}
+		if *m.Type == jirav1.IssueType_ISSUE_TYPE_EPIC && m.EpicId == nil && cur.EpicId != "" {
+			m.EpicId = &empty
+		}
+	}
+
 	var changes []change
 	str := func(col, old string, nv *string, nullable bool) {
 		if nv == nil || *nv == old {
@@ -448,6 +539,30 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 	}
 	if m.ParentId != nil && *m.ParentId == m.Id || m.EpicId != nil && *m.EpicId == m.Id {
 		return nil, errInvalid("an issue cannot reference itself")
+	}
+	changed := map[string]bool{}
+	for _, c := range changes {
+		changed[c.field] = true
+	}
+	if changed["type"] || changed["parent_id"] || changed["epic_id"] {
+		typ, parent, epic := issueTypeToDB(cur.Type), cur.ParentId, cur.EpicId
+		if m.Type != nil {
+			typ = issueTypeToDB(*m.Type)
+		}
+		if m.ParentId != nil {
+			parent = *m.ParentId
+		}
+		if m.EpicId != nil {
+			epic = *m.EpicId
+		}
+		if err := checkHierarchy(ctx, s.Store, m.Id, typ, parent, epic); err != nil {
+			return nil, err
+		}
+	}
+	if changed["sprint_id"] {
+		if err := checkSprintOpen(ctx, s.Store, *m.SprintId); err != nil {
+			return nil, err
+		}
 	}
 
 	tx, err := s.Store.BeginTx(ctx)
@@ -554,6 +669,11 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 	}
 	if err := validateRefs(ctx, s.Store, cur.ProjectId, m.StatusId, newSprint, "", "", ""); err != nil {
 		return nil, err
+	}
+	if newSprint != cur.SprintId {
+		if err := checkSprintOpen(ctx, s.Store, newSprint); err != nil {
+			return nil, err
+		}
 	}
 	newStatus := cur.StatusId
 	if m.StatusId != "" {
@@ -803,6 +923,8 @@ func withDescendants(ctx context.Context, tx *db.Tx, index bool, id string) ([]s
 	if !index {
 		return out, nil
 	}
+	// checkHierarchy keeps new data acyclic, but rows written before it may still loop.
+	seen := map[string]bool{id: true}
 	for next := 0; next < len(out); next++ {
 		rows, err := tx.Query(ctx, `SELECT id FROM issues WHERE parent_id = ?`, out[next])
 		if err != nil {
@@ -814,7 +936,10 @@ func withDescendants(ctx context.Context, tx *db.Tx, index bool, id string) ([]s
 				rows.Close()
 				return nil, err
 			}
-			out = append(out, c)
+			if !seen[c] {
+				seen[c] = true
+				out = append(out, c)
+			}
 		}
 		err = rows.Err()
 		rows.Close() // release the connection before the next statement

@@ -130,6 +130,7 @@ const LINK_LABEL: Record<number, string> = {
             </div>
           }
 
+          @if (d.issue!.type !== epicType && d.issue!.type !== subtaskType) {
           <h3>{{ 'Subtasks' | t }} @if (d.subtasks.length) { <span class="chip">{{ '{done}/{total} done' | t: { done: doneCount(), total: d.subtasks.length } }}</span> }
             <span class="grow"></span>
             <button class="ai" (click)="breakdown()" [disabled]="aiBusy()"><mat-icon>auto_awesome</mat-icon>{{ 'Break down with AI' | t }}</button>
@@ -152,6 +153,7 @@ const LINK_LABEL: Record<number, string> = {
                   <button class="btn sm tonal" style="height:24px;padding:0 10px;font-size:11px" (click)="addSuggested(s)">{{ 'Add' | t }}</button></div>
               }
             </div>
+          }
           }
 
           <h3>{{ 'Linked issues' | t }}</h3>
@@ -202,7 +204,8 @@ const LINK_LABEL: Record<number, string> = {
             </select><mat-icon>expand_more</mat-icon></span></div>
           <div class="field"><label for="f-type">{{ 'Type' | t }}</label>
             <span class="sel"><select id="f-type" (change)="update({ type: +$any($event.target).value })">
-              @for (t of types; track t) { <option [value]="t" [selected]="t === d.issue!.type">{{ typeMeta[t].label | t }}</option> }
+              <!-- Sub-task needs a parent, so only an existing sub-task offers it (picking another type detaches it). -->
+              @for (t of types; track t) { @if (t !== subtaskType || d.issue!.type === subtaskType) { <option [value]="t" [selected]="t === d.issue!.type">{{ typeMeta[t].label | t }}</option> } }
             </select><mat-icon>expand_more</mat-icon></span></div>
           <div class="field"><label for="f-prio">{{ 'Priority' | t }}</label>
             <span class="sel"><select id="f-prio" (change)="update({ priority: +$any($event.target).value })">
@@ -275,6 +278,7 @@ export class IssueDialog {
   protected readonly priorities = PRIORITIES;
   protected readonly fib = FIBONACCI;
   protected readonly epicType = IssueType.EPIC;
+  protected readonly subtaskType = IssueType.SUBTASK;
   protected readonly linkLabel = LINK_LABEL;
   protected readonly linkTypes = [LinkType.BLOCKS, LinkType.BLOCKED_BY, LinkType.RELATES_TO, LinkType.DUPLICATES];
 
