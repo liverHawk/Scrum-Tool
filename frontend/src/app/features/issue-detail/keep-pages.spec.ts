@@ -40,4 +40,17 @@ describe('keepOlderPages', () => {
     const fresh = { comments: [row('b', t(5))], commentsPageToken: 'tok', history: [], historyPageToken: '' };
     expect(keepOlderPages(prev, fresh).comments.map((c) => c.id)).toEqual(['a', 'b']);
   });
+
+  it('drops loaded older pages when new rows left a gap before the fresh page', () => {
+    const prev = {
+      comments: [row('c0', t(0)), row('c1', t(1))], commentsPageToken: 'older-c',
+      history: [row('h1', t(1)), row('h0', t(0))], historyPageToken: 'older-h',
+    };
+    // c2..c4 arrived; the fresh page (c5, c6) doesn't reach back to c1, so c2..c4 sit in between.
+    const fresh = {
+      comments: [row('c5', t(5)), row('c6', t(6))], commentsPageToken: 'page-c',
+      history: [row('h6', t(6)), row('h5', t(5))], historyPageToken: 'page-h',
+    };
+    expect(keepOlderPages(prev, fresh)).toEqual(fresh);
+  });
 });

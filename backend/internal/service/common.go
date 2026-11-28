@@ -204,3 +204,22 @@ func (d *Deps) requireProject(ctx context.Context, id string) error {
 var zeroTime time.Time
 
 func mustUser(ctx context.Context) (*jirav1.User, error) { return auth.MustUser(ctx) }
+
+// collectIDs runs a query returning one string column and collects it. Any scan or iteration error
+// fails the whole call, so callers never act on a partial list.
+func collectIDs(ctx context.Context, q querier, query string, args ...any) ([]string, error) {
+	rows, err := q.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}

@@ -324,7 +324,7 @@ func (d *Deps) loadIssueDoc(ctx context.Context, id string) (*issueDoc, error) {
 // a newer upsert or resurrect a deleted issue.
 func (d *Deps) ReindexAll(ctx context.Context) {
 	// A partial id list would make live issues look orphaned below, so any read error stops the run.
-	ids, err := d.ids(ctx, `SELECT id FROM issues`)
+	ids, err := collectIDs(ctx, d.Store, `SELECT id FROM issues`)
 	if err != nil {
 		log.Printf("search reindex: %v", err)
 		return
@@ -338,7 +338,7 @@ func (d *Deps) ReindexAll(ctx context.Context) {
 	}
 	log.Printf("search reindex: queued %d issues", len(ids))
 
-	pids, err := d.ids(ctx, `SELECT id FROM projects`)
+	pids, err := collectIDs(ctx, d.Store, `SELECT id FROM projects`)
 	if err != nil {
 		log.Printf("search reindex: %v", err)
 		return
@@ -362,22 +362,4 @@ func (d *Deps) ReindexAll(ctx context.Context) {
 	if orphans > 0 {
 		log.Printf("search reindex: removing %d orphaned documents", orphans)
 	}
-}
-
-// ids runs a query returning one string column and collects it; any scan or iteration error fails it.
-func (d *Deps) ids(ctx context.Context, query string) ([]string, error) {
-	rows, err := d.Store.Query(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
 }

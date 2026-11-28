@@ -190,8 +190,7 @@ export class Board {
     try {
       const res = await this.rpc.issue.moveIssue({ id: issue.id, statusId, rank });
       this.error.set('');
-      if (res.rebalanced) await this.reload(); // every rank changed server-side
-
+      if (res.rebalanced) await this.reload(); // the server renumbered this sprint's ranks
     } catch (e) {
       // If a reload landed meanwhile, the list is already server-fresh; restoring the old snapshot would clobber it.
       if (seq === this.loadSeq) this.issues.set(before);

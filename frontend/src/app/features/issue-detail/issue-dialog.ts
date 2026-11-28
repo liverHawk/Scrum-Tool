@@ -174,7 +174,7 @@ const LINK_LABEL: Record<number, string> = {
             <label class="sel"><select [attr.aria-label]="'Link type' | t" [ngModel]="linkType" (ngModelChange)="linkType = +$event">
               @for (t of linkTypes; track t) { <option [ngValue]="t">{{ linkLabel[t] | t }}</option> }
             </select><mat-icon>expand_more</mat-icon></label>
-            <input [placeholder]="'Search issue key (e.g. DEMO-19)' | t" [attr.aria-label]="'Linked issue' | t" list="link-candidates" [ngModel]="linkQuery()" (ngModelChange)="linkQuery.set($event)" (keydown.enter)="addLink()" />
+            <input [placeholder]="'Search issue key (e.g. DEMO-19)' | t" [attr.aria-label]="'Linked issue' | t" list="link-candidates" (focus)="linkActive.set(true)" [ngModel]="linkQuery()" (ngModelChange)="linkQuery.set($event)" (keydown.enter)="addLink()" />
             <datalist id="link-candidates">
               @for (i of linkCandidates(); track i.id) { <option [value]="i.key">{{ i.title }}</option> }
             </datalist>
@@ -322,6 +322,8 @@ export class IssueDialog {
   protected newComment = '';
   protected linkType: number = LinkType.RELATES_TO;
   protected readonly linkQuery = signal('');
+  /** Set when the link input first gets focus; candidates aren't fetched before that. */
+  protected readonly linkActive = signal(false);
   /** The candidate whose key matches what was typed (e.g. DEMO-19). */
   protected readonly linkTarget = computed(() => {
     const q = this.linkQuery().trim().toLowerCase();
@@ -333,10 +335,12 @@ export class IssueDialog {
     this.ref.backdropClick().subscribe(() => this.close());
     void this.load();
     void this.loadEpics();
-    // Link candidates come from the server as the user types, not from a full issue list per dialog.
+    // Link candidates come from the server as the user types, not from a full issue list per dialog,
+    // and only once the link input is used (most dialog opens never link anything).
     let timer: ReturnType<typeof setTimeout> | undefined;
     effect((onCleanup) => {
       const q = this.linkQuery().trim();
+      if (!this.linkActive()) return;
       timer = setTimeout(() => void this.loadCandidates(q), q ? 200 : 0);
       onCleanup(() => clearTimeout(timer));
     });

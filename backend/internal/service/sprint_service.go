@@ -260,22 +260,13 @@ func (s *SprintService) CompleteSprint(ctx context.Context, req *connect.Request
 	}
 
 	// Unfinished = not in a DONE-category status. Epics stay put; they are not sprint work.
-	rows, err := tx.Query(ctx, `SELECT i.id FROM issues i JOIN workflow_statuses st ON st.id = i.status_id
-		WHERE i.sprint_id = ? AND st.category <> 'DONE' AND i.type <> 'EPIC'`, cur.Id)
+	unfinished, err := collectIDs(ctx, tx, `SELECT i.id FROM issues i JOIN workflow_statuses st ON st.id = i.status_id
+		WHERE i.sprint_id = ? AND st.category <> 'DONE' AND i.type <> 'EPIC' ORDER BY i.rank, i.created_at, i.id`, cur.Id)
 	if err != nil {
 		return nil, errInternal(err)
 	}
-	var unfinished []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, errInternal(err)
-		}
-		unfinished = append(unfinished, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	// They join the end of the target list in their current order (see appendToList).
+	if err := appendToList(ctx, tx, cur.ProjectId, target, unfinished); err != nil {
 		return nil, errInternal(err)
 	}
 	for _, id := range unfinished {
@@ -320,21 +311,11 @@ func (s *SprintService) DeleteSprint(ctx context.Context, req *connect.Request[j
 		return nil, err
 	}
 	// issues.sprint_id is ON DELETE SET NULL, so contents return to the backlog; record that move first.
-	rows, err := tx.Query(ctx, `SELECT id FROM issues WHERE sprint_id = ?`, cur.Id)
+	ids, err := collectIDs(ctx, tx, `SELECT id FROM issues WHERE sprint_id = ? ORDER BY rank, created_at, id`, cur.Id)
 	if err != nil {
 		return nil, errInternal(err)
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, errInternal(err)
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	if err := appendToList(ctx, tx, cur.ProjectId, "", ids); err != nil {
 		return nil, errInternal(err)
 	}
 	for _, id := range ids {

@@ -237,8 +237,7 @@ export class Backlog {
     try {
       const res = await this.rpc.issue.moveIssue({ id: issue.id, sprintId, updateSprint: true, rank });
       this.error.set('');
-      if (res.rebalanced) await this.reload(); // every rank changed server-side
-
+      if (res.rebalanced) await this.reload(); // the server renumbered this sprint's ranks
     } catch (e) {
       if (seq === this.loadSeq) this.issues.set(before); // a newer load already replaced the list
       this.error.set(errorMessage(e));

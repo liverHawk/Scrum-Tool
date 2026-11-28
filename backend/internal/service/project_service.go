@@ -363,21 +363,8 @@ func (s *ProjectService) DeleteStatus(ctx context.Context, req *connect.Request[
 			return nil, errInvalid("fallback status must belong to the same project")
 		}
 		// Moved issues need status history, or burndown keeps replaying their old status.
-		moved, err := tx.Query(ctx, `SELECT id FROM issues WHERE status_id = ?`, st.Id)
+		ids, err := collectIDs(ctx, tx, `SELECT id FROM issues WHERE status_id = ?`, st.Id)
 		if err != nil {
-			return nil, errInternal(err)
-		}
-		var ids []string
-		for moved.Next() {
-			var id string
-			if err := moved.Scan(&id); err != nil {
-				moved.Close()
-				return nil, errInternal(err)
-			}
-			ids = append(ids, id)
-		}
-		moved.Close()
-		if err := moved.Err(); err != nil {
 			return nil, errInternal(err)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE issues SET status_id = ?, updated_at = ? WHERE status_id = ?`, fb, now(), st.Id); err != nil {

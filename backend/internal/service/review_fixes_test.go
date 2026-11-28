@@ -536,3 +536,63 @@ func TestLegacyHierarchyStaysEditable(t *testing.T) {
 		t.Fatal("a type change should drop the parent a non-subtask still had")
 	}
 }
+
+// An issue changing sprint outside MoveIssue (dialog, CompleteSprint, DeleteSprint) gets a fresh rank at
+// the end of its new list, so it can't tie with an issue already there.
+func TestSprintChangeGetsFreshRank(t *testing.T) {
+	e := setup(t)
+	hc := e.authed()
+	issues := jirav1connect.NewIssueServiceClient(hc, e.url)
+	projects := jirav1connect.NewProjectServiceClient(hc, e.url)
+	sprints := jirav1connect.NewSprintServiceClient(hc, e.url)
+	pl, _ := projects.ListProjects(e.ctx, connect.NewRequest(&jirav1.ListProjectsRequest{}))
+	pid := pl.Msg.Projects[0].Id
+	sp, err := sprints.CreateSprint(e.ctx, connect.NewRequest(&jirav1.CreateSprintRequest{ProjectId: pid, Name: "Next"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spID := sp.Msg.Sprint.Id
+	x, err := issues.CreateIssue(e.ctx, connect.NewRequest(&jirav1.CreateIssueRequest{ProjectId: pid, Title: "x", SprintId: spID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Give x the exact rank of a backlog issue, as two separately rebalanced lists would.
+	bl, _ := issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid, BacklogOnly: true}))
+	if len(bl.Msg.Issues) == 0 {
+		t.Fatal("seed has no backlog issues")
+	}
+	if _, err := e.store.Exec(e.ctx, `UPDATE issues SET rank = ? WHERE id = ?`, bl.Msg.Issues[0].Rank, x.Msg.Issue.Id); err != nil {
+		t.Fatal(err)
+	}
+	unique := func(what string) {
+		t.Helper()
+		list, _ := issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid, BacklogOnly: true}))
+		seen := map[float64]string{}
+		for _, is := range list.Msg.Issues {
+			if other, dup := seen[is.Rank]; dup {
+				t.Fatalf("%s: %s and %s tie at rank %v", what, other, is.Key, is.Rank)
+			}
+			seen[is.Rank] = is.Key
+		}
+		if last := list.Msg.Issues[len(list.Msg.Issues)-1]; last.Id != x.Msg.Issue.Id {
+			t.Fatalf("%s: moved issue should be last in the backlog, last is %s", what, last.Key)
+		}
+	}
+	empty := ""
+	if _, err := issues.UpdateIssue(e.ctx, connect.NewRequest(&jirav1.UpdateIssueRequest{Id: x.Msg.Issue.Id, SprintId: &empty})); err != nil {
+		t.Fatal(err)
+	}
+	unique("UpdateIssue to backlog")
+
+	// Back into the sprint with a colliding rank, then delete the sprint: it returns to the backlog's end.
+	if _, err := issues.UpdateIssue(e.ctx, connect.NewRequest(&jirav1.UpdateIssueRequest{Id: x.Msg.Issue.Id, SprintId: &spID})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.Exec(e.ctx, `UPDATE issues SET rank = ? WHERE id = ?`, bl.Msg.Issues[0].Rank, x.Msg.Issue.Id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sprints.DeleteSprint(e.ctx, connect.NewRequest(&jirav1.DeleteSprintRequest{Id: spID})); err != nil {
+		t.Fatal(err)
+	}
+	unique("DeleteSprint to backlog")
+}

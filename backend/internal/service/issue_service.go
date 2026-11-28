@@ -119,7 +119,12 @@ func attachLabels(ctx context.Context, s querier, issues []*jirav1.Issue) error 
 }
 
 func (s *IssueService) getIssue(ctx context.Context, id string) (*jirav1.Issue, error) {
-	list, err := queryIssues(ctx, s.Store, `WHERE i.id = ?`, id)
+	return readIssue(ctx, s.Store, id)
+}
+
+// readIssue reads one issue through the Store or, inside a transaction, the Tx.
+func readIssue(ctx context.Context, q querier, id string) (*jirav1.Issue, error) {
+	list, err := queryIssues(ctx, q, `WHERE i.id = ?`, id)
 	if err != nil {
 		return nil, errInternal(err)
 	}
@@ -162,14 +167,30 @@ func lockIssue(ctx context.Context, tx *db.Tx, id string) (*jirav1.Issue, error)
 	if err := lockRow(ctx, tx, "issue", `UPDATE issues SET updated_at = updated_at WHERE id = ?`, id); err != nil {
 		return nil, err
 	}
-	list, err := queryIssues(ctx, tx, `WHERE i.id = ?`, id)
-	if err != nil {
-		return nil, errInternal(err)
+	return readIssue(ctx, tx, id)
+}
+
+// appendToList gives issues that are about to move into a sprint (or the backlog, for "") fresh ranks
+// after that list's last one, keeping the order of ids. Ranks are unique only within a list (rebalancing
+// renumbers each sprint from 1000), so an issue keeping its rank across lists could tie with one already
+// there; clients cannot split a tie with midpoints, and it would sort by creation time. Call it while
+// the issues are still in their old list. MoveIssue doesn't need it: the client sends the rank.
+func appendToList(ctx context.Context, tx *db.Tx, projectID, sprintID string, ids []string) error {
+	if len(ids) == 0 {
+		return nil
 	}
-	if len(list) == 0 {
-		return nil, errNotFound("issue")
+	cond, args := sprintCond(sprintID)
+	var top float64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(rank), 0) FROM issues WHERE project_id = ? AND `+cond,
+		append([]any{projectID}, args...)...).Scan(&top); err != nil {
+		return err
 	}
-	return list[0], nil
+	for i, id := range ids {
+		if _, err := tx.Exec(ctx, `UPDATE issues SET rank = ? WHERE id = ?`, top+float64(i+1)*1000, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func recordHistory(ctx context.Context, tx *db.Tx, issueID, actorID, field, oldV, newV string) error {
@@ -298,6 +319,18 @@ func (s *IssueService) GetIssue(ctx context.Context, req *connect.Request[jirav1
 	return connect.NewResponse(out), nil
 }
 
+// requireIssue is a cheap NotFound check for RPCs that don't need the issue itself.
+func (s *IssueService) requireIssue(ctx context.Context, id string) error {
+	var n int
+	if err := s.Store.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE id = ?`, id).Scan(&n); err != nil {
+		return errInternal(err)
+	}
+	if n == 0 {
+		return errNotFound("issue")
+	}
+	return nil
+}
+
 // keysetPage runs query (which must end in a WHERE clause on table alias a) newest first by
 // (a.created_at, a.id), starting strictly before cursor (nil = from the newest), and returns up to size
 // rows plus the token for the next, older page.
@@ -368,7 +401,7 @@ func (s *IssueService) ListComments(ctx context.Context, req *connect.Request[ji
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.getIssue(ctx, req.Msg.IssueId); err != nil {
+	if err := s.requireIssue(ctx, req.Msg.IssueId); err != nil {
 		return nil, err
 	}
 	list, next, err := s.listComments(ctx, req.Msg.IssueId, size, cursor)
@@ -387,7 +420,7 @@ func (s *IssueService) ListIssueHistory(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.getIssue(ctx, req.Msg.IssueId); err != nil {
+	if err := s.requireIssue(ctx, req.Msg.IssueId); err != nil {
 		return nil, err
 	}
 	list, next, err := s.listHistory(ctx, req.Msg.IssueId, size, cursor)
@@ -765,6 +798,9 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 	if changed["sprint_id"] {
 		if err := checkSprintOpen(ctx, tx, *m.SprintId); err != nil {
 			return nil, err
+		}
+		if err := appendToList(ctx, tx, cur.ProjectId, *m.SprintId, []string{m.Id}); err != nil {
+			return nil, errInternal(err)
 		}
 	}
 
