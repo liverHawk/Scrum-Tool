@@ -81,7 +81,7 @@ export class Login {
       () => {
         // A network/server failure is not "not configured": keep the button usable and say so.
         this.enabled.set(true);
-        this.message.set(ERRORS['server']);
+        if (!this.message()) this.message.set(ERRORS['server']); // don't hide the reason from ?error=
       },
     );
     // Already signed in (e.g. opened /login again): go straight to the app.

@@ -2,8 +2,10 @@
 // drops or renames a {placeholder}. Run via `npm run i18n:check` (also part of `make test`).
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../src/app/', import.meta.url).pathname;
+// fileURLToPath (not .pathname) so repo paths with spaces or non-ASCII characters work.
+const root = fileURLToPath(new URL('../src/app/', import.meta.url));
 const files = [];
 (function walk(dir) {
   for (const f of readdirSync(dir)) {
