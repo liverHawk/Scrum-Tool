@@ -157,16 +157,21 @@ export class Backlog {
   protected readonly epicMap = computed(() => new Map(this.epics().map((e) => [e.id, e])));
 
   /** Non-epic issues grouped by sprint id (or 'backlog'), filtered by the selected epic, ordered by rank. */
-  protected readonly lists = computed(() => {
-    const q = this.search().trim().toLowerCase();
+  private readonly byEpic = computed(() => {
     const map = new Map<string, Issue[]>();
     for (const i of this.issues()) {
       if (i.type === IssueType.EPIC || (this.epic() && i.epicId !== this.epic())) continue;
-      if (!this.find.shows(i)) continue;
       const key = i.sprintId || BACKLOG;
       (map.get(key) ?? map.set(key, []).get(key)!).push(i);
     }
     for (const l of map.values()) l.sort((a, b) => a.rank - b.rank);
+    return map;
+  });
+
+  /** What the screen shows: `byEpic` narrowed by the search text. Point totals use `byEpic` instead. */
+  protected readonly lists = computed(() => {
+    const map = new Map<string, Issue[]>();
+    for (const [key, list] of this.byEpic()) map.set(key, list.filter((i) => this.find.shows(i)));
     return map;
   });
 
@@ -209,7 +214,7 @@ export class Backlog {
   }
 
   protected points(key: string): number {
-    return (this.lists().get(key) ?? []).reduce((n, i) => n + i.storyPoints, 0);
+    return (this.byEpic().get(key) ?? []).reduce((n, i) => n + i.storyPoints, 0);
   }
 
   protected async drop(ev: CdkDragDrop<string>): Promise<void> {

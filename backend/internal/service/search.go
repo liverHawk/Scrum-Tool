@@ -84,6 +84,16 @@ func (s *Search) do(ctx context.Context, method, path string, body any) ([]byte,
 // up to this many hits, however weak; a small page limits how much noise that adds.
 const searchPageSize = 10
 
+// maxBodyRunes keeps one document under the API's size limit; the start of an issue is what matters most.
+const maxBodyRunes = 20000
+
+func truncateRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
 // issueDoc is what gets indexed for one issue.
 type issueDoc struct {
 	ID        string
@@ -127,6 +137,7 @@ func (s *Search) query(ctx context.Context, q, projectID string) ([]string, erro
 		if !errors.As(err, &ae) || ae.status != http.StatusBadRequest {
 			return nil, err
 		}
+		log.Printf("semantic search: filtered query failed, retrying unfiltered: %v", err)
 		delete(body, "filter")
 		if out, err = s.do(ctx, http.MethodPost, "/servingConfigs/default_search:search", body); err != nil {
 			return nil, err
@@ -259,7 +270,7 @@ func (d *Deps) loadIssueDoc(ctx context.Context, id string) (*issueDoc, error) {
 		b.WriteString("\n\n")
 		b.WriteString(c)
 	}
-	doc.Body = b.String()
+	doc.Body = truncateRunes(b.String(), maxBodyRunes)
 	return &doc, rows.Err()
 }
 

@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -761,9 +761,15 @@ func (s *IssueService) SearchIssues(ctx context.Context, req *connect.Request[ji
 	if req.Msg.ProjectId == "" || q == "" {
 		return nil, errInvalid("project_id and query are required")
 	}
+	// Check the project first so a bogus id doesn't cost a paid call.
+	if err := s.requireProject(ctx, req.Msg.ProjectId); err != nil {
+		return nil, err
+	}
 	ids, err := s.Search.query(ctx, q, req.Msg.ProjectId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("search failed: %w", err))
+		// The upstream error carries the project and data store ids; keep it in the log, not the response.
+		log.Printf("semantic search: %v", err)
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("search is temporarily unavailable"))
 	}
 	out := &jirav1.SearchIssuesResponse{}
 	if len(ids) == 0 {

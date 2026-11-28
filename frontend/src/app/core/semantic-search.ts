@@ -44,7 +44,10 @@ export function semanticMatches(query: () => string): Signal<Issue[]> {
     }
     timer = setTimeout(async () => {
       try {
-        if (!(await searchEnabled(rpc))) return;
+        if (!(await searchEnabled(rpc))) {
+          if (mine === seq) found.set([]);
+          return;
+        }
         const res = await rpc.issue.searchIssues({ projectId, query: q });
         if (mine === seq) found.set(res.issues);
       } catch {

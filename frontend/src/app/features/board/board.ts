@@ -121,7 +121,6 @@ export class Board {
 
   /** Filtered issues grouped by status, each column ordered by rank. */
   protected readonly columns = computed(() => {
-    const q = this.search().trim().toLowerCase();
     const map = new Map<string, Issue[]>();
     for (const i of this.issues()) {
       if (i.type === IssueType.EPIC) continue;
