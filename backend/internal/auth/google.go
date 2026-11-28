@@ -271,7 +271,7 @@ func (g *Google) upsertUser(ctx context.Context, ui *userInfo) (string, error) {
 			return won, nil
 		}
 		var otherSub string
-		if qerr := g.store.QueryRow(ctx, `SELECT google_sub FROM users WHERE email = ?`, ui.Email).Scan(&otherSub); qerr == nil && otherSub != "" && otherSub != ui.Sub {
+		if qerr := g.store.QueryRow(ctx, `SELECT google_sub FROM users WHERE LOWER(email) = LOWER(?)`, ui.Email).Scan(&otherSub); qerr == nil && otherSub != "" && otherSub != ui.Sub {
 			return "", ErrAccountConflict // the email was just taken by a different Google account
 		}
 		return "", err
@@ -298,7 +298,7 @@ func (g *Google) findOrLink(ctx context.Context, ui *userInfo) (string, error) {
 		// holds the new email we can't follow it, and leaving the stored email stale would make the
 		// per-request allow-list check disagree with the one done here, so refuse the sign-in instead.
 		var taken int
-		if err := g.store.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE email = ? AND id <> ?`, ui.Email, id).Scan(&taken); err != nil {
+		if err := g.store.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE LOWER(email) = LOWER(?) AND id <> ?`, ui.Email, id).Scan(&taken); err != nil {
 			return "", err
 		}
 		if taken > 0 {
@@ -309,7 +309,7 @@ func (g *Google) findOrLink(ctx context.Context, ui *userInfo) (string, error) {
 			nameOr(ui), ui.Picture, ui.Email, id)
 		if err != nil {
 			// A concurrent writer may have taken the address between the check and the update.
-			if e := g.store.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE email = ? AND id <> ?`, ui.Email, id).Scan(&taken); e == nil && taken > 0 {
+			if e := g.store.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE LOWER(email) = LOWER(?) AND id <> ?`, ui.Email, id).Scan(&taken); e == nil && taken > 0 {
 				return "", ErrAccountConflict
 			}
 		}
@@ -319,7 +319,7 @@ func (g *Google) findOrLink(ctx context.Context, ui *userInfo) (string, error) {
 		return "", err
 	}
 	var existingSub string
-	err = g.store.QueryRow(ctx, `SELECT id, google_sub FROM users WHERE email = ?`, ui.Email).Scan(&id, &existingSub)
+	err = g.store.QueryRow(ctx, `SELECT id, google_sub FROM users WHERE LOWER(email) = LOWER(?)`, ui.Email).Scan(&id, &existingSub)
 	switch {
 	case err == nil:
 		// An address already bound to a different Google account must not be taken over (recycled/reassigned emails).

@@ -50,18 +50,20 @@ func run() error {
 	}
 
 	secure := env("COOKIE_SECURE", "false") == "true"
+	// Parsed once and shared by sign-in and the per-request check so the two can't disagree.
+	allowList := auth.NormalizeAllowed(strings.Split(os.Getenv("ALLOWED_EMAILS"), ","))
 	googleAuth := auth.NewGoogle(store, auth.GoogleConfig{
 		ClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
 		ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
 		RedirectURL:  env("GOOGLE_REDIRECT_URL", "http://localhost:4200/auth/google/callback"),
-		Allowed:      strings.Split(os.Getenv("ALLOWED_EMAILS"), ","),
+		Allowed:      allowList,
 		SecureCookie: secure,
 	})
 	switch {
 	case googleAuth == nil:
 		log.Printf("WARNING: GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are not set; nobody can sign in")
 	case strings.TrimSpace(os.Getenv("ALLOWED_EMAILS")) == "":
-		log.Printf("WARNING: ALLOWED_EMAILS is empty; Google sign-in is on but every account will be rejected")
+		log.Printf("WARNING: ALLOWED_EMAILS is empty; Google sign-in is on but every account will be rejected, and signed-in users lose their sessions on their next request")
 	default:
 		redirect := env("GOOGLE_REDIRECT_URL", "http://localhost:4200/auth/google/callback")
 		log.Printf("Google sign-in enabled (redirect %s)", redirect)
@@ -75,7 +77,6 @@ func run() error {
 	deps := &service.Deps{Store: store, GoogleOAuth: googleAuth != nil, SecureCookie: secure}
 	// Applies to existing sessions even when the OAuth client is not configured: tightening ALLOWED_EMAILS
 	// must not leave older sessions working.
-	allowList := auth.NormalizeAllowed(strings.Split(os.Getenv("ALLOWED_EMAILS"), ","))
 	deps.Allowed = func(email string) bool { return auth.AllowedEmail(allowList, email) }
 	if key := os.Getenv("GEMINI_API_KEY"); key != "" {
 		g, err := service.NewGemini(ctx, key, os.Getenv("GEMINI_MODEL"))
