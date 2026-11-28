@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { Issue, IssueType, Sprint, SprintStatus, StatusCategory } from '../../../gen/jira/v1/jira_pb';
-import { semanticMatches } from '../../core/semantic-search';
+import { plainMatch, relatedIdsFor, semanticMatches } from '../../core/semantic-search';
 import { ProjectStore } from '../../core/project.store';
 import { rankAt } from '../../core/rank';
 import { Rpc, errorMessage } from '../../core/rpc.service';
@@ -14,11 +14,6 @@ import { SprintDialog, SprintDialogData } from './sprint-dialog';
 import { I18n, TPipe } from '../../core/i18n';
 
 const BACKLOG = 'backlog';
-
-/** Case-insensitive title/key substring match; `q` must already be lower-cased. */
-function plainMatch(i: Issue, q: string): boolean {
-  return i.title.toLowerCase().includes(q) || i.key.toLowerCase().includes(q);
-}
 
 @Component({
   selector: 'app-backlog',
@@ -178,11 +173,7 @@ export class Backlog {
   });
 
   /** Ids shown only because semantic search matched them (the plain filter did not). */
-  protected readonly relatedIds = computed(() => {
-    const q = this.search().trim().toLowerCase();
-    if (!q) return new Set<string>();
-    return new Set(this.semantic().filter((m) => !plainMatch(m, q)).map((m) => m.id));
-  });
+  protected readonly relatedIds = computed(() => relatedIdsFor(this.search(), this.semantic()));
 
   constructor() {
     effect(() => {

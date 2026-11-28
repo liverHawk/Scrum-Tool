@@ -504,6 +504,8 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 }
 
 func (s *IssueService) DeleteIssue(ctx context.Context, req *connect.Request[jirav1.DeleteIssueRequest]) (*connect.Response[jirav1.DeleteIssueResponse], error) {
+	// parent_id cascades, so sub-tasks vanish with the issue; collect them to de-index too.
+	gone := s.withDescendants(ctx, req.Msg.Id)
 	res, err := s.Store.Exec(ctx, `DELETE FROM issues WHERE id = ?`, req.Msg.Id)
 	if err != nil {
 		return nil, errInternal(err)
@@ -511,7 +513,9 @@ func (s *IssueService) DeleteIssue(ctx context.Context, req *connect.Request[jir
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, errNotFound("issue")
 	}
-	s.RemoveIssueFromIndex(req.Msg.Id)
+	for _, id := range gone {
+		s.SyncIssue(id)
+	}
 	return connect.NewResponse(&jirav1.DeleteIssueResponse{}), nil
 }
 
@@ -763,4 +767,27 @@ func (s *IssueService) SearchIssues(ctx context.Context, req *connect.Request[ji
 		}
 	}
 	return connect.NewResponse(out), nil
+}
+
+// withDescendants returns id plus every issue below it via parent_id. Only needed (and only queried) when
+// semantic search is on; on a read error it returns just id.
+func (d *Deps) withDescendants(ctx context.Context, id string) []string {
+	out := []string{id}
+	if d.Search == nil {
+		return out
+	}
+	for next := 0; next < len(out); next++ {
+		rows, err := d.Store.Query(ctx, `SELECT id FROM issues WHERE parent_id = ?`, out[next])
+		if err != nil {
+			return out
+		}
+		for rows.Next() {
+			var c string
+			if rows.Scan(&c) == nil {
+				out = append(out, c)
+			}
+		}
+		rows.Close()
+	}
+	return out
 }

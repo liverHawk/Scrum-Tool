@@ -182,7 +182,8 @@ func (d *Deps) startSyncWorker() {
 	})
 }
 
-// SyncIssue queues a re-index of one issue. A missing issue is removed from the index.
+// SyncIssue queues a re-index of one issue. The worker re-reads the DB, so an issue that no longer exists
+// is removed from the index: call it after deleting a row too.
 func (d *Deps) SyncIssue(issueID string) {
 	if d.Search == nil {
 		return
@@ -191,12 +192,9 @@ func (d *Deps) SyncIssue(issueID string) {
 	select {
 	case d.syncCh <- issueID:
 	default:
-		log.Printf("search sync %s: queue full, skipped (restart reindexes everything)", issueID)
+		log.Printf("search sync %s: queue full, skipped (a restart re-adds existing issues but does not remove deleted ones)", issueID)
 	}
 }
-
-// RemoveIssueFromIndex drops a deleted issue from the index. Call it after the DB row is gone.
-func (d *Deps) RemoveIssueFromIndex(issueID string) { d.SyncIssue(issueID) }
 
 func (d *Deps) loadIssueDoc(ctx context.Context, id string) (*issueDoc, error) {
 	var doc issueDoc

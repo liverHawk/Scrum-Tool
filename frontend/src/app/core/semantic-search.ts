@@ -7,8 +7,13 @@ let statusCheck: Promise<boolean> | undefined;
 
 /** Whether the server has semantic search configured; asked once per page load, retried after a failure. */
 function searchEnabled(rpc: Rpc): Promise<boolean> {
-  statusCheck ??= rpc.ai.getAiStatus({}).then((s) => s.searchEnabled);
-  statusCheck.catch(() => (statusCheck = undefined));
+  if (!statusCheck) {
+    const mine = rpc.ai.getAiStatus({}).then((s) => s.searchEnabled);
+    statusCheck = mine;
+    mine.catch(() => {
+      if (statusCheck === mine) statusCheck = undefined;
+    });
+  }
   return statusCheck;
 }
 
@@ -30,7 +35,6 @@ export function semanticMatches(query: () => string): Signal<Issue[]> {
     const mine = ++seq;
     // Skip one-character queries: they cost a paid call and the plain filter already handles them.
     if (q.length < 2 || !projectId) {
-      found.set([]);
       return;
     }
     timer = setTimeout(async () => {
@@ -46,4 +50,16 @@ export function semanticMatches(query: () => string): Signal<Issue[]> {
     onCleanup(() => clearTimeout(timer));
   });
   return found;
+}
+
+/** Case-insensitive title/key substring match; `q` must already be trimmed and lower-cased. */
+export function plainMatch(i: Issue, q: string): boolean {
+  return i.title.toLowerCase().includes(q) || i.key.toLowerCase().includes(q);
+}
+
+/** Ids of semantic hits shown only because the plain filter missed them (these get the "Related" tag). */
+export function relatedIdsFor(search: string, hits: Issue[]): Set<string> {
+  const q = search.trim().toLowerCase();
+  if (!q) return new Set();
+  return new Set(hits.filter((m) => !plainMatch(m, q)).map((m) => m.id));
 }

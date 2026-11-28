@@ -184,3 +184,25 @@ func TestDeleteProjectRemovesIssuesFromIndex(t *testing.T) {
 	last := list.Msg.Issues[len(list.Msg.Issues)-1].Id
 	fake.wait(t, func() bool { return fake.deletes[last] })
 }
+
+func TestDeleteIssueDeindexesSubtasks(t *testing.T) {
+	e, fake := searchSetup(t, true)
+	issues := jirav1connect.NewIssueServiceClient(e.authed(), e.url)
+	projects := jirav1connect.NewProjectServiceClient(e.authed(), e.url)
+	pl, _ := projects.ListProjects(e.ctx, connect.NewRequest(&jirav1.ListProjectsRequest{}))
+	pid := pl.Msg.Projects[0].Id
+	parent, err := issues.CreateIssue(e.ctx, connect.NewRequest(&jirav1.CreateIssueRequest{
+		ProjectId: pid, Title: "Parent", Type: jirav1.IssueType_ISSUE_TYPE_STORY}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := issues.CreateIssue(e.ctx, connect.NewRequest(&jirav1.CreateIssueRequest{
+		ProjectId: pid, Title: "Child", Type: jirav1.IssueType_ISSUE_TYPE_SUBTASK, ParentId: parent.Msg.Issue.Id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := issues.DeleteIssue(e.ctx, connect.NewRequest(&jirav1.DeleteIssueRequest{Id: parent.Msg.Issue.Id})); err != nil {
+		t.Fatal(err)
+	}
+	fake.wait(t, func() bool { return fake.deletes[parent.Msg.Issue.Id] && fake.deletes[child.Msg.Issue.Id] })
+}
