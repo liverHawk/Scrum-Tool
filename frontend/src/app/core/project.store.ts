@@ -1,12 +1,5 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
-import {
-  Label,
-  Project,
-  Sprint,
-  SprintStatus,
-  User,
-  WorkflowStatus,
-} from '../../gen/jira/v1/jira_pb';
+import { Label, Project, Sprint, SprintStatus, User, WorkflowStatus } from '../../gen/jira/v1/common_pb';
 import { AuthStore } from './auth.store';
 import { Rpc } from './rpc.service';
 

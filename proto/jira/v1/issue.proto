@@ -1,0 +1,180 @@
+syntax = "proto3";
+
+package jira.v1;
+
+import "jira/v1/common.proto";
+
+option go_package = "jira/backend/gen/jira/v1;jirav1";
+
+service IssueService {
+  rpc ListIssues(ListIssuesRequest) returns (ListIssuesResponse);
+  rpc GetIssue(GetIssueRequest) returns (GetIssueResponse);
+  rpc CreateIssue(CreateIssueRequest) returns (CreateIssueResponse);
+  rpc UpdateIssue(UpdateIssueRequest) returns (UpdateIssueResponse);
+  rpc DeleteIssue(DeleteIssueRequest) returns (DeleteIssueResponse);
+  // Semantic search (Vertex AI Search). FailedPrecondition when not configured.
+  rpc SearchIssues(SearchIssuesRequest) returns (SearchIssuesResponse);
+  rpc MoveIssue(MoveIssueRequest) returns (MoveIssueResponse);
+  rpc AddComment(AddCommentRequest) returns (AddCommentResponse);
+  rpc DeleteComment(DeleteCommentRequest) returns (DeleteCommentResponse);
+  rpc CreateIssueLink(CreateIssueLinkRequest) returns (CreateIssueLinkResponse);
+  rpc DeleteIssueLink(DeleteIssueLinkRequest) returns (DeleteIssueLinkResponse);
+  rpc ListComments(ListCommentsRequest) returns (ListCommentsResponse);
+  rpc ListIssueHistory(ListIssueHistoryRequest) returns (ListIssueHistoryResponse);
+}
+
+message ListIssuesRequest {
+  string project_id = 1;
+  string sprint_id = 2;
+  string epic_id = 3;
+  IssueType type = 4;
+  IssuePriority priority = 5;
+  string status_id = 6;
+  string search = 7;
+  bool backlog_only = 8;
+  // Skip issues of closed sprints (epics are always kept). Closed sprints grow forever and their issues
+  // are done, so screens that plan ahead leave them out.
+  bool open_sprints_only = 9;
+  // Max issues per page; 0 = everything in one response (the board and backlog need whole lists for
+  // their rank math). With search, an exact key match comes first.
+  int32 page_size = 10;
+  // next_page_token from the previous page; empty for the first page.
+  string page_token = 11;
+}
+message ListIssuesResponse {
+  repeated Issue issues = 1;
+  // Non-empty when more issues follow; pass it back as page_token.
+  string next_page_token = 2;
+}
+
+message GetIssueRequest {
+  string id = 1;
+}
+message GetIssueResponse {
+  Issue issue = 1;
+  repeated Issue subtasks = 2;
+  // The latest comments, oldest first. comments_page_token is set when older ones exist (ListComments).
+  repeated Comment comments = 3;
+  repeated IssueLink links = 4;
+  // The latest history rows, newest first. history_page_token is set when older ones exist (ListIssueHistory).
+  repeated IssueHistory history = 5;
+  string comments_page_token = 6;
+  string history_page_token = 7;
+}
+
+// Pages walk backwards in time from a GetIssue response or a previous page.
+message ListCommentsRequest {
+  string issue_id = 1;
+  int32 page_size = 2; // 0 = default (50); at most 200
+  string page_token = 3;
+}
+message ListCommentsResponse {
+  repeated Comment comments = 1; // oldest first within the page
+  string next_page_token = 2;    // set when still older comments exist
+}
+
+message ListIssueHistoryRequest {
+  string issue_id = 1;
+  int32 page_size = 2; // 0 = default (50); at most 200
+  string page_token = 3;
+}
+message ListIssueHistoryResponse {
+  repeated IssueHistory history = 1; // newest first
+  string next_page_token = 2;        // set when still older rows exist
+}
+
+message CreateIssueRequest {
+  string project_id = 1;
+  IssueType type = 2;
+  string title = 3;
+  string description = 4;
+  string status_id = 5;
+  IssuePriority priority = 6;
+  int32 story_points = 7;
+  string epic_id = 8;
+  string parent_id = 9;
+  string sprint_id = 10;
+  string assignee_id = 11;
+  string start_date = 12;
+  string due_date = 13;
+  repeated string label_ids = 14;
+}
+message CreateIssueResponse {
+  Issue issue = 1;
+}
+
+message UpdateIssueRequest {
+  string id = 1;
+  optional IssueType type = 2;
+  optional string title = 3;
+  optional string description = 4;
+  optional string status_id = 5;
+  optional IssuePriority priority = 6;
+  optional int32 story_points = 7;
+  optional string epic_id = 8;
+  optional string parent_id = 9;
+  optional string sprint_id = 10;
+  optional string assignee_id = 11;
+  optional string start_date = 12;
+  optional string due_date = 13;
+  repeated string label_ids = 14;
+  bool update_labels = 15;
+}
+message UpdateIssueResponse {
+  Issue issue = 1;
+}
+
+message DeleteIssueRequest {
+  string id = 1;
+}
+message DeleteIssueResponse {}
+
+message MoveIssueRequest {
+  string id = 1;
+  string status_id = 2;
+  string sprint_id = 3;
+  bool update_sprint = 4;
+  double rank = 5;
+}
+message MoveIssueResponse {
+  Issue issue = 1;
+  // True when ranks in the target list ran out of precision and that sprint (or the backlog) was
+  // renumbered; the client's cached ranks for it are stale, so it must reload. Ranks are only comparable
+  // within one sprint and may repeat across sprints.
+  bool rebalanced = 2;
+}
+
+message AddCommentRequest {
+  string issue_id = 1;
+  string body = 2;
+}
+message AddCommentResponse {
+  Comment comment = 1;
+}
+
+message DeleteCommentRequest {
+  string id = 1;
+}
+message DeleteCommentResponse {}
+
+message CreateIssueLinkRequest {
+  string source_issue_id = 1;
+  string target_issue_id = 2;
+  LinkType link_type = 3;
+}
+message CreateIssueLinkResponse {
+  IssueLink link = 1;
+}
+
+message DeleteIssueLinkRequest {
+  string id = 1;
+}
+message DeleteIssueLinkResponse {}
+
+message SearchIssuesRequest {
+  string project_id = 1;
+  string query = 2;
+}
+message SearchIssuesResponse {
+  repeated Issue issues = 1;
+}

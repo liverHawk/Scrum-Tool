@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package jira.v1;
+
+import "jira/v1/common.proto";
+
+option go_package = "jira/backend/gen/jira/v1;jirav1";
+
+service SprintService {
+  rpc ListSprints(ListSprintsRequest) returns (ListSprintsResponse);
+  rpc CreateSprint(CreateSprintRequest) returns (CreateSprintResponse);
+  rpc UpdateSprint(UpdateSprintRequest) returns (UpdateSprintResponse);
+  rpc StartSprint(StartSprintRequest) returns (StartSprintResponse);
+  rpc CompleteSprint(CompleteSprintRequest) returns (CompleteSprintResponse);
+  rpc DeleteSprint(DeleteSprintRequest) returns (DeleteSprintResponse);
+}
+
+message ListSprintsRequest {
+  string project_id = 1;
+}
+message ListSprintsResponse {
+  repeated Sprint sprints = 1;
+}
+
+message CreateSprintRequest {
+  string project_id = 1;
+  string name = 2;
+  string goal = 3;
+  string start_date = 4;
+  string end_date = 5;
+}
+message CreateSprintResponse {
+  Sprint sprint = 1;
+}
+
+message UpdateSprintRequest {
+  string id = 1;
+  string name = 2;
+  string goal = 3;
+  string start_date = 4;
+  string end_date = 5;
+}
+message UpdateSprintResponse {
+  Sprint sprint = 1;
+}
+
+message StartSprintRequest {
+  string id = 1;
+  string start_date = 2;
+  string end_date = 3;
+  string goal = 4;
+}
+message StartSprintResponse {
+  Sprint sprint = 1;
+}
+
+message CompleteSprintRequest {
+  string id = 1;
+  // Empty moves unfinished issues to backlog; otherwise moves to target sprint ID.
+  string move_unfinished_to_sprint_id = 2;
+}
+message CompleteSprintResponse {
+  Sprint sprint = 1;
+  int32 moved_issues_count = 2;
+}
+
+message DeleteSprintRequest {
+  string id = 1;
+}
+message DeleteSprintResponse {}

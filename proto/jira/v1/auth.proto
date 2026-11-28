@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package jira.v1;
+
+import "jira/v1/common.proto";
+
+option go_package = "jira/backend/gen/jira/v1;jirav1";
+
+service AuthService {
+  rpc Logout(LogoutRequest) returns (LogoutResponse);
+  rpc GetMe(GetMeRequest) returns (GetMeResponse);
+  rpc GetAuthConfig(GetAuthConfigRequest) returns (GetAuthConfigResponse);
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+}
+
+// Sign-in happens via the Google OAuth redirect (/auth/google/login), not an RPC.
+message LogoutRequest {}
+message LogoutResponse {}
+
+message GetMeRequest {}
+message GetMeResponse {
+  User user = 1;
+}
+
+message GetAuthConfigRequest {}
+message GetAuthConfigResponse {
+  bool google_oauth_enabled = 1;
+}
+
+message ListUsersRequest {}
+message ListUsersResponse {
+  repeated User users = 1;
+}

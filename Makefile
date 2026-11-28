@@ -7,7 +7,7 @@ proto:
 		--connect-go_out=backend/gen --connect-go_opt=paths=source_relative \
 		--plugin=protoc-gen-es=./frontend/node_modules/.bin/protoc-gen-es \
 		--es_out=frontend/src/gen --es_opt=target=ts \
-		proto/jira/v1/jira.proto
+		proto/jira/v1/*.proto
 
 # Loads ../.env (if present) into the environment first; Go does not read .env by itself.
 dev-backend:

@@ -1,6 +1,6 @@
 import { Component, computed, inject, input } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
-import { Issue } from '../../../gen/jira/v1/jira_pb';
+import { Issue } from '../../../gen/jira/v1/common_pb';
 import { TPipe } from '../../core/i18n';
 import { ProjectStore } from '../../core/project.store';
 import { PRIORITY_META, TYPE_META } from '../../core/ui';

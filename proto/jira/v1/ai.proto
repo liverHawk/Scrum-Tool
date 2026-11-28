@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package jira.v1;
+
+option go_package = "jira/backend/gen/jira/v1;jirav1";
+
+service AiService {
+  rpc GetAiStatus(GetAiStatusRequest) returns (GetAiStatusResponse);
+  rpc BreakdownStory(BreakdownStoryRequest) returns (BreakdownStoryResponse);
+  rpc EstimateStoryPoints(EstimateStoryPointsRequest) returns (EstimateStoryPointsResponse);
+  rpc SummarizeRetro(SummarizeRetroRequest) returns (SummarizeRetroResponse);
+}
+
+message GetAiStatusRequest {}
+message GetAiStatusResponse {
+  bool enabled = 1;
+  string model = 2;
+  bool search_enabled = 3;
+}
+
+message BreakdownStoryRequest {
+  string issue_id = 1;
+}
+
+message SuggestedSubtask {
+  string title = 1;
+  string description = 2;
+}
+
+message BreakdownStoryResponse {
+  repeated SuggestedSubtask subtasks = 1;
+}
+
+message EstimateStoryPointsRequest {
+  string issue_id = 1;
+}
+
+message EstimateStoryPointsResponse {
+  int32 suggested_points = 1;
+  string reasoning = 2;
+}
+
+message SummarizeRetroRequest {
+  string sprint_id = 1;
+}
+
+message SummarizeRetroResponse {
+  string summary = 1;
+  repeated string action_items = 2;
+}

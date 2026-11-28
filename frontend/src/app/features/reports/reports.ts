@@ -2,7 +2,7 @@ import { Component, ElementRef, OnDestroy, computed, effect, inject, signal, vie
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { Chart, Plugin, registerables } from 'chart.js';
-import { SprintStatus } from '../../../gen/jira/v1/jira_pb';
+import { SprintStatus } from '../../../gen/jira/v1/common_pb';
 import { ProjectStore } from '../../core/project.store';
 import { Rpc, errorMessage } from '../../core/rpc.service';
 import { I18n, TPipe } from '../../core/i18n';

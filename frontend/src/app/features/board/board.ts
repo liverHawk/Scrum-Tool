@@ -2,7 +2,7 @@ import { CdkDragDrop, DragDropModule } from '@angular/cdk/drag-drop';
 import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
-import { Issue, IssuePriority, IssueType } from '../../../gen/jira/v1/jira_pb';
+import { Issue, IssuePriority, IssueType } from '../../../gen/jira/v1/common_pb';
 import { issueSearch } from '../../core/semantic-search';
 import { ProjectStore } from '../../core/project.store';
 import { rankAmong } from '../../core/rank';

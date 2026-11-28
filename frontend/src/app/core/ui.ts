@@ -1,4 +1,4 @@
-import { IssuePriority, IssueType } from '../../gen/jira/v1/jira_pb';
+import { IssuePriority, IssueType } from '../../gen/jira/v1/common_pb';
 
 export const TYPE_META: Record<number, { icon: string; label: string; color: string }> = {
   [IssueType.EPIC]: { icon: 'bolt', label: 'Epic', color: '#7c3aed' },

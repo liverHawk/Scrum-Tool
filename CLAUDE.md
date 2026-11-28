@@ -10,7 +10,7 @@ A personal Scrum-oriented Jira clone: Go + ConnectRPC backend, Angular (standalo
 
 All from the repo root via `Makefile`:
 
-- `make proto` — regenerate Go (`backend/gen/`) and TypeScript (`frontend/src/gen/`) code from `proto/jira/v1/jira.proto`. Needs `protoc`, `protoc-gen-go`, `protoc-gen-connect-go` on PATH. `protoc-gen-es` comes from `frontend/node_modules`, so run `npm install` in `frontend/` first.
+- `make proto` — regenerate Go (`backend/gen/`) and TypeScript (`frontend/src/gen/`) code from `proto/jira/v1/*.proto`. Needs `protoc`, `protoc-gen-go`, `protoc-gen-connect-go` on PATH. `protoc-gen-es` comes from `frontend/node_modules`, so run `npm install` in `frontend/` first.
 - `make dev-backend` — `cd backend && go run ./cmd/server`
 - `make dev-frontend` — `cd frontend && npm start` (`ng serve`, port 4200)
 - `make test` — `go test -v ./...` in `backend/`, then `npm run build` in `frontend/`. The build is the only frontend check in this target.
@@ -20,7 +20,7 @@ Frontend unit tests (vitest via Angular): `cd frontend && npm test`
 
 ## Architecture
 
-- **Proto is the single source of truth.** `proto/jira/v1/jira.proto` defines the services (Auth, Project, Issue, Sprint, Report, Retro, Ai). Never hand-edit `backend/gen/` or `frontend/src/gen/`. Edit the proto and run `make proto`. The generated code is checked in.
+- **Proto is the single source of truth.** `proto/jira/v1/` holds one file per service (`auth`, `project`, `issue`, `sprint`, `report`, `retro`, `ai`), plus `common.proto` for the shared enums and models. All files are in package `jira.v1`, so the Go code is one package, while TypeScript gets one `<name>_pb.ts` per file. Never hand-edit `backend/gen/` or `frontend/src/gen/`. Edit the proto and run `make proto`. The generated code is checked in.
 - **DB layer (`backend/internal/db/`)** wraps `database/sql` in a `Store` that supports two dialects, chosen by the `DATABASE_URL` scheme (`postgres://` → pgx, anything else → pure-Go `modernc.org/sqlite`, default `file:jira.db`).
   - Write SQL with `?` placeholders only. `Store.Exec/Query/QueryRow` and `Tx` methods call `Rebind` to convert to `$1…` for Postgres. Always go through these wrappers, not `Store.DB` directly. The exception is migrations, which run raw.
   - Keep SQL portable across SQLite and Postgres, since a `DATABASE_URL` switch is the migration path. The one exception is a dialect-only migration (below) for a schema difference that has no portable form, such as a column type.

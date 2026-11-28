@@ -4,9 +4,8 @@ import { FormsModule } from '@angular/forms';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
-import {
-  Comment, Issue, IssueHistory, IssueLink, IssueType, LinkType, SprintStatus, StatusCategory, SuggestedSubtask,
-} from '../../../gen/jira/v1/jira_pb';
+import { SuggestedSubtask } from '../../../gen/jira/v1/ai_pb';
+import { Comment, Issue, IssueHistory, IssueLink, IssueType, LinkType, SprintStatus, StatusCategory } from '../../../gen/jira/v1/common_pb';
 import { AuthStore } from '../../core/auth.store';
 import { renderMarkdown } from '../../core/markdown';
 import { ProjectStore } from '../../core/project.store';
