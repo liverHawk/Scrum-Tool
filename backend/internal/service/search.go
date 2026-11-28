@@ -123,6 +123,40 @@ func (s *Search) remove(ctx context.Context, id string) error {
 	return err
 }
 
+// listIDs returns the id of every document in the data store, following pagination.
+func (s *Search) listIDs(ctx context.Context) ([]string, error) {
+	var ids []string
+	token := ""
+	for {
+		path := "/branches/default_branch/documents?pageSize=1000"
+		if token != "" {
+			path += "&pageToken=" + url.QueryEscape(token)
+		}
+		out, err := s.do(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		var res struct {
+			Documents []struct {
+				ID string `json:"id"`
+			} `json:"documents"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		if err := json.Unmarshal(out, &res); err != nil {
+			return nil, err
+		}
+		for _, d := range res.Documents {
+			if d.ID != "" {
+				ids = append(ids, d.ID)
+			}
+		}
+		if res.NextPageToken == "" || res.NextPageToken == token {
+			return ids, nil
+		}
+		token = res.NextPageToken
+	}
+}
+
 // query returns matching issue IDs, best first.
 func (s *Search) query(ctx context.Context, q, projectID string) ([]string, error) {
 	body := map[string]any{"query": q, "pageSize": searchPageSize}
@@ -275,8 +309,10 @@ func (d *Deps) loadIssueDoc(ctx context.Context, id string) (*issueDoc, error) {
 }
 
 // ReindexAll queues every issue for the sync worker; run once in the background at startup so existing
-// data is searchable. Going through the worker keeps updates ordered with live edits, so a stale snapshot
-// can never overwrite a newer upsert or resurrect a deleted issue.
+// data is searchable. It also queues documents whose issue is gone (a delete whose de-index never landed),
+// which the worker then removes; left alone they would pile up and take slots in the top-10 results.
+// Going through the worker keeps updates ordered with live edits, so a stale snapshot can never overwrite
+// a newer upsert or resurrect a deleted issue.
 func (d *Deps) ReindexAll(ctx context.Context) {
 	rows, err := d.Store.Query(ctx, `SELECT id FROM issues`)
 	if err != nil {
@@ -284,15 +320,39 @@ func (d *Deps) ReindexAll(ctx context.Context) {
 		return
 	}
 	var ids []string
+	inDB := map[string]bool{}
 	for rows.Next() {
 		var id string
 		if rows.Scan(&id) == nil {
 			ids = append(ids, id)
+			inDB[id] = true
 		}
 	}
+	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		// A partial id list would make live issues look orphaned below, so stop here.
+		log.Printf("search reindex: %v", err)
+		return
+	}
 	for _, id := range ids {
 		d.SyncIssue(id)
 	}
 	log.Printf("search reindex: queued %d issues", len(ids))
+
+	docs, err := d.Search.listIDs(ctx)
+	if err != nil {
+		log.Printf("search reindex: listing documents: %v", err)
+		return
+	}
+	orphans := 0
+	for _, id := range docs {
+		if !inDB[id] {
+			d.SyncIssue(id) // the worker re-reads the DB, finds no issue, and deletes the document
+			orphans++
+		}
+	}
+	if orphans > 0 {
+		log.Printf("search reindex: removing %d orphaned documents", orphans)
+	}
 }

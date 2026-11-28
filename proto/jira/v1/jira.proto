@@ -173,6 +173,8 @@ message RetroItem {
   string author_name = 6;
   int32 votes = 7;
   string created_at = 8;
+  // Whether the caller has voted for this item; each user votes at most once per item.
+  bool voted_by_me = 9;
 }
 
 // ============================================================================
@@ -360,6 +362,11 @@ message ListIssuesRequest {
   string status_id = 6;
   string search = 7;
   bool backlog_only = 8;
+  // Skip issues of closed sprints (epics are always kept). Closed sprints grow forever and their issues
+  // are done, so screens that plan ahead leave them out.
+  bool open_sprints_only = 9;
+  // Max issues to return; 0 = no limit. With search, an exact key match comes first.
+  int32 limit = 10;
 }
 message ListIssuesResponse {
   repeated Issue issues = 1;
@@ -431,6 +438,9 @@ message MoveIssueRequest {
 }
 message MoveIssueResponse {
   Issue issue = 1;
+  // True when ranks ran out of precision and every issue in the project was renumbered; the client's
+  // cached ranks are stale, so it must reload.
+  bool rebalanced = 2;
 }
 
 message AddCommentRequest {

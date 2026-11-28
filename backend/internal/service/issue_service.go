@@ -47,8 +47,14 @@ func scanIssue(r scanner) (*jirav1.Issue, error) {
 	return &is, nil
 }
 
+// querier is what *db.Store and *db.Tx have in common, so reads can run inside a transaction.
+type querier interface {
+	Query(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRow(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // queryIssues runs issueSelect with the given suffix and attaches labels in one extra query.
-func queryIssues(ctx context.Context, s *db.Store, suffix string, args ...any) ([]*jirav1.Issue, error) {
+func queryIssues(ctx context.Context, s querier, suffix string, args ...any) ([]*jirav1.Issue, error) {
 	rows, err := s.Query(ctx, issueSelect+" "+suffix, args...)
 	if err != nil {
 		return nil, err
@@ -69,7 +75,7 @@ func queryIssues(ctx context.Context, s *db.Store, suffix string, args ...any) (
 	return out, attachLabels(ctx, s, out)
 }
 
-func attachLabels(ctx context.Context, s *db.Store, issues []*jirav1.Issue) error {
+func attachLabels(ctx context.Context, s querier, issues []*jirav1.Issue) error {
 	if len(issues) == 0 {
 		return nil
 	}
@@ -118,6 +124,27 @@ func (s *IssueService) getIssue(ctx context.Context, id string) (*jirav1.Issue, 
 	return list[0], nil
 }
 
+// lockIssue write-locks an issue (its row in Postgres, the database in SQLite) and then reads it, all in
+// tx. Edits to one issue therefore serialize, and the old values written to issue_history, which burndown
+// replays, are the values actually replaced rather than a stale read from before a concurrent edit.
+func lockIssue(ctx context.Context, tx *db.Tx, id string) (*jirav1.Issue, error) {
+	res, err := tx.Exec(ctx, `UPDATE issues SET updated_at = updated_at WHERE id = ?`, id)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, errNotFound("issue")
+	}
+	list, err := queryIssues(ctx, tx, `WHERE i.id = ?`, id)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	if len(list) == 0 {
+		return nil, errNotFound("issue")
+	}
+	return list[0], nil
+}
+
 func recordHistory(ctx context.Context, tx *db.Tx, issueID, actorID, field, oldV, newV string) error {
 	_, err := tx.Exec(ctx,
 		`INSERT INTO issue_history (id, issue_id, actor_id, field, old_value, new_value, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -152,12 +179,32 @@ func (s *IssueService) ListIssues(ctx context.Context, req *connect.Request[jira
 	if m.StatusId != "" {
 		conds, args = append(conds, "i.status_id = ?"), append(args, m.StatusId)
 	}
-	if q := strings.TrimSpace(m.Search); q != "" {
+	if m.OpenSprintsOnly {
+		conds = append(conds, `(i.type = 'EPIC' OR i.sprint_id IS NULL OR i.sprint_id IN (SELECT id FROM sprints WHERE status <> 'CLOSED'))`)
+	}
+	order := "i.rank, i.created_at"
+	q := strings.TrimSpace(m.Search)
+	if q != "" {
 		like := "%" + strings.ToLower(escapeLike(q)) + "%"
 		conds = append(conds, `(LOWER(i.title) LIKE ? ESCAPE '\' OR LOWER(i.key) LIKE ? ESCAPE '\')`)
 		args = append(args, like, like)
 	}
-	list, err := queryIssues(ctx, s.Store, "WHERE "+strings.Join(conds, " AND ")+" ORDER BY i.rank, i.created_at", args...)
+	if m.Limit < 0 {
+		return nil, errInvalid("limit must be >= 0")
+	}
+	suffix := "WHERE " + strings.Join(conds, " AND ")
+	if q != "" && m.Limit > 0 {
+		// Typing DEMO-1 must still find DEMO-1 when DEMO-10..19 would fill the page.
+		suffix += " ORDER BY CASE WHEN LOWER(i.key) = ? THEN 0 ELSE 1 END, " + order
+		args = append(args, strings.ToLower(q))
+	} else {
+		suffix += " ORDER BY " + order
+	}
+	if m.Limit > 0 {
+		suffix += " LIMIT ?"
+		args = append(args, m.Limit)
+	}
+	list, err := queryIssues(ctx, s.Store, suffix, args...)
 	if err != nil {
 		return nil, errInternal(err)
 	}
@@ -218,7 +265,7 @@ func (s *IssueService) GetIssue(ctx context.Context, req *connect.Request[jirav1
 // ---- Create -----------------------------------------------------------------------
 
 // validateRefs checks that referenced status/sprint/epic/parent belong to the project.
-func validateRefs(ctx context.Context, s *db.Store, projectID, statusID, sprintID, epicID, parentID, assigneeID string) error {
+func validateRefs(ctx context.Context, s querier, projectID, statusID, sprintID, epicID, parentID, assigneeID string) error {
 	check := func(table, id, label string) error {
 		if id == "" {
 			return nil
@@ -265,7 +312,7 @@ func validateRefs(ctx context.Context, s *db.Store, projectID, statusID, sprintI
 // checkHierarchy enforces a one-level tree on an issue's final type/parent/epic: only sub-tasks have a
 // parent, that parent is a Story/Task/Bug, and an Epic belongs to no epic. With a single level, parent
 // cycles cannot form. id is empty for a new issue (it has no children yet).
-func checkHierarchy(ctx context.Context, s *db.Store, id, typ, parentID, epicID string) error {
+func checkHierarchy(ctx context.Context, s querier, id, typ, parentID, epicID string) error {
 	if typ == "SUBTASK" && parentID == "" {
 		return errInvalid("a subtask requires parent_id")
 	}
@@ -318,7 +365,7 @@ func checkHierarchy(ctx context.Context, s *db.Store, id, typ, parentID, epicID 
 
 // checkSprintOpen rejects putting an issue into a closed sprint: its velocity is final and the backlog
 // no longer shows it, so the issue would silently disappear.
-func checkSprintOpen(ctx context.Context, s *db.Store, sprintID string) error {
+func checkSprintOpen(ctx context.Context, s querier, sprintID string) error {
 	if sprintID == "" {
 		return nil
 	}
@@ -467,7 +514,12 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 		return nil, err
 	}
 	m := req.Msg
-	cur, err := s.getIssue(ctx, m.Id)
+	tx, err := s.Store.BeginTx(ctx)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer tx.Rollback()
+	cur, err := lockIssue(ctx, tx, m.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -531,7 +583,7 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 		}
 		return *p
 	}
-	if err := validateRefs(ctx, s.Store, cur.ProjectId, pick(m.StatusId), pick(m.SprintId), pick(m.EpicId), pick(m.ParentId), pick(m.AssigneeId)); err != nil {
+	if err := validateRefs(ctx, tx, cur.ProjectId, pick(m.StatusId), pick(m.SprintId), pick(m.EpicId), pick(m.ParentId), pick(m.AssigneeId)); err != nil {
 		return nil, err
 	}
 	if m.StatusId != nil && *m.StatusId == "" {
@@ -555,21 +607,15 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 		if m.EpicId != nil {
 			epic = *m.EpicId
 		}
-		if err := checkHierarchy(ctx, s.Store, m.Id, typ, parent, epic); err != nil {
+		if err := checkHierarchy(ctx, tx, m.Id, typ, parent, epic); err != nil {
 			return nil, err
 		}
 	}
 	if changed["sprint_id"] {
-		if err := checkSprintOpen(ctx, s.Store, *m.SprintId); err != nil {
+		if err := checkSprintOpen(ctx, tx, *m.SprintId); err != nil {
 			return nil, err
 		}
 	}
-
-	tx, err := s.Store.BeginTx(ctx)
-	if err != nil {
-		return nil, errInternal(err)
-	}
-	defer tx.Rollback()
 
 	if len(changes) > 0 {
 		sets := make([]string, 0, len(changes)+1)
@@ -652,6 +698,38 @@ func (s *IssueService) DeleteIssue(ctx context.Context, req *connect.Request[jir
 	return connect.NewResponse(&jirav1.DeleteIssueResponse{}), nil
 }
 
+// minRankGap is how close two ranks may get before the project is renumbered. Clients drop an issue at the
+// midpoint of its neighbours, so each drop in the same spot halves the gap; float64 would run out after
+// ~50 halvings, and this leaves a wide margin.
+const minRankGap = 1e-6
+
+// rebalanceRanks renumbers every issue of a project to 1000, 2000, ... keeping the current order.
+func rebalanceRanks(ctx context.Context, tx *db.Tx, projectID string) error {
+	rows, err := tx.Query(ctx, `SELECT id FROM issues WHERE project_id = ? ORDER BY rank, created_at, id`, projectID)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i, id := range ids {
+		if _, err := tx.Exec(ctx, `UPDATE issues SET rank = ? WHERE id = ?`, float64(i+1)*1000, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // MoveIssue updates status, sprint and rank in one call (board / backlog drag & drop).
 func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav1.MoveIssueRequest]) (*connect.Response[jirav1.MoveIssueResponse], error) {
 	user, err := mustUser(ctx)
@@ -659,7 +737,12 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 		return nil, err
 	}
 	m := req.Msg
-	cur, err := s.getIssue(ctx, m.Id)
+	tx, err := s.Store.BeginTx(ctx)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer tx.Rollback()
+	cur, err := lockIssue(ctx, tx, m.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -667,11 +750,11 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 	if m.UpdateSprint {
 		newSprint = m.SprintId
 	}
-	if err := validateRefs(ctx, s.Store, cur.ProjectId, m.StatusId, newSprint, "", "", ""); err != nil {
+	if err := validateRefs(ctx, tx, cur.ProjectId, m.StatusId, newSprint, "", "", ""); err != nil {
 		return nil, err
 	}
 	if newSprint != cur.SprintId {
-		if err := checkSprintOpen(ctx, s.Store, newSprint); err != nil {
+		if err := checkSprintOpen(ctx, tx, newSprint); err != nil {
 			return nil, err
 		}
 	}
@@ -684,11 +767,6 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 		newRank = m.Rank
 	}
 
-	tx, err := s.Store.BeginTx(ctx)
-	if err != nil {
-		return nil, errInternal(err)
-	}
-	defer tx.Rollback()
 	if _, err := tx.Exec(ctx, `UPDATE issues SET status_id = ?, sprint_id = ?, rank = ?, updated_at = ? WHERE id = ?`,
 		newStatus, nullStr(newSprint), newRank, now(), m.Id); err != nil {
 		return nil, errInternal(err)
@@ -703,6 +781,20 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 			return nil, errInternal(err)
 		}
 	}
+	rebalanced := false
+	if newRank != cur.Rank {
+		var crowded int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE project_id = ? AND id <> ? AND rank > ? AND rank < ?`,
+			cur.ProjectId, m.Id, newRank-minRankGap, newRank+minRankGap).Scan(&crowded); err != nil {
+			return nil, errInternal(err)
+		}
+		if crowded > 0 || newRank < minRankGap {
+			if err := rebalanceRanks(ctx, tx, cur.ProjectId); err != nil {
+				return nil, errInternal(err)
+			}
+			rebalanced = true
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, errInternal(err)
 	}
@@ -710,7 +802,7 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 	if err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&jirav1.MoveIssueResponse{Issue: is}), nil
+	return connect.NewResponse(&jirav1.MoveIssueResponse{Issue: is, Rebalanced: rebalanced}), nil
 }
 
 // ---- Comments ---------------------------------------------------------------------

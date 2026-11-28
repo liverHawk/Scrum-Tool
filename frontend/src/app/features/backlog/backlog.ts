@@ -190,7 +190,8 @@ export class Backlog {
   private async load(projectId: string): Promise<void> {
     const seq = ++this.loadSeq;
     try {
-      const res = await this.rpc.issue.listIssues({ projectId });
+      // Closed sprints only ever grow and are never shown here, so don't fetch their issues.
+      const res = await this.rpc.issue.listIssues({ projectId, openSprintsOnly: true });
       if (seq !== this.loadSeq) return; // a newer load is in flight
       this.issues.set(res.issues);
       this.error.set('');
@@ -234,8 +235,10 @@ export class Backlog {
     const seq = this.loadSeq;
     this.issues.set(before.map((i) => (i.id === issue.id ? ({ ...i, sprintId, rank } as Issue) : i)));
     try {
-      await this.rpc.issue.moveIssue({ id: issue.id, sprintId, updateSprint: true, rank });
+      const res = await this.rpc.issue.moveIssue({ id: issue.id, sprintId, updateSprint: true, rank });
       this.error.set('');
+      if (res.rebalanced) await this.reload(); // every rank changed server-side
+
     } catch (e) {
       if (seq === this.loadSeq) this.issues.set(before); // a newer load already replaced the list
       this.error.set(errorMessage(e));

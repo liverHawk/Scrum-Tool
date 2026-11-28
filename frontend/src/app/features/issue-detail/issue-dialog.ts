@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
@@ -311,7 +311,14 @@ export class IssueDialog {
   constructor() {
     this.ref.backdropClick().subscribe(() => this.close());
     void this.load();
-    void this.loadLookups();
+    void this.loadEpics();
+    // Link candidates come from the server as the user types, not from a full issue list per dialog.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    effect((onCleanup) => {
+      const q = this.linkQuery().trim();
+      timer = setTimeout(() => void this.loadCandidates(q), q ? 200 : 0);
+      onCleanup(() => clearTimeout(timer));
+    });
   }
 
   private async load(): Promise<void> {
@@ -322,13 +329,26 @@ export class IssueDialog {
     }
   }
 
-  private async loadLookups(): Promise<void> {
+  private async loadEpics(): Promise<void> {
     const p = this.store.current();
     if (!p) return;
     try {
-      const all = (await this.rpc.issue.listIssues({ projectId: p.id })).issues;
-      this.epics.set(all.filter((i) => i.type === IssueType.EPIC));
-      this.candidates.set(all);
+      this.epics.set((await this.rpc.issue.listIssues({ projectId: p.id, type: IssueType.EPIC })).issues);
+    } catch {
+      /* lookups are optional; the dialog still works without them */
+    }
+  }
+
+  private candidateSeq = 0;
+
+  /** Up to 20 issues matching the typed key or title (an exact key first), or the top of the list when empty. */
+  private async loadCandidates(q: string): Promise<void> {
+    const p = this.store.current();
+    if (!p) return;
+    const seq = ++this.candidateSeq;
+    try {
+      const res = await this.rpc.issue.listIssues({ projectId: p.id, search: q, limit: 20 });
+      if (seq === this.candidateSeq) this.candidates.set(res.issues);
     } catch {
       /* lookups are optional; the dialog still works without them */
     }

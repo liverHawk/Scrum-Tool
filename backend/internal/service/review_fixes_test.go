@@ -1,6 +1,8 @@
 package service_test
 
 import (
+	"strconv"
+	"sync"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -226,5 +228,197 @@ func TestClosedSprintRejectsIssues(t *testing.T) {
 	}
 	if _, err := issues.MoveIssue(e.ctx, connect.NewRequest(&jirav1.MoveIssueRequest{Id: old.Id, UpdateSprint: true})); err != nil {
 		t.Fatalf("move out of closed sprint: %v", err)
+	}
+}
+
+func TestRetroVoteOncePerUser(t *testing.T) {
+	e := setup(t)
+	hc := e.authed()
+	projects := jirav1connect.NewProjectServiceClient(hc, e.url)
+	sprints := jirav1connect.NewSprintServiceClient(hc, e.url)
+	retro := jirav1connect.NewRetroServiceClient(hc, e.url)
+	pl, _ := projects.ListProjects(e.ctx, connect.NewRequest(&jirav1.ListProjectsRequest{}))
+	sl, err := sprints.ListSprints(e.ctx, connect.NewRequest(&jirav1.ListSprintsRequest{ProjectId: pl.Msg.Projects[0].Id}))
+	if err != nil || len(sl.Msg.Sprints) == 0 {
+		t.Fatalf("sprints: %v", err)
+	}
+	it, err := retro.CreateRetroItem(e.ctx, connect.NewRequest(&jirav1.CreateRetroItemRequest{
+		SprintId: sl.Msg.Sprints[0].Id, Category: jirav1.RetroCategory_RETRO_CATEGORY_KEEP, Content: "pairing"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vote := func(delta int32) *jirav1.RetroItem {
+		t.Helper()
+		r, err := retro.VoteRetroItem(e.ctx, connect.NewRequest(&jirav1.VoteRetroItemRequest{Id: it.Msg.Item.Id, Delta: delta}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Msg.Item
+	}
+	for _, step := range []struct {
+		delta int32
+		votes int32
+		mine  bool
+	}{{1, 1, true}, {1, 1, true}, {-1, 0, false}, {-1, 0, false}, {1, 1, true}} {
+		got := vote(step.delta)
+		if got.Votes != step.votes || got.VotedByMe != step.mine {
+			t.Fatalf("after vote %+d: votes=%d mine=%v, want %d %v", step.delta, got.Votes, got.VotedByMe, step.votes, step.mine)
+		}
+	}
+	ls, err := retro.ListRetroItems(e.ctx, connect.NewRequest(&jirav1.ListRetroItemsRequest{SprintId: sl.Msg.Sprints[0].Id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range ls.Msg.Items {
+		if i.Id == it.Msg.Item.Id && !i.VotedByMe {
+			t.Fatal("ListRetroItems lost voted_by_me")
+		}
+	}
+	if _, err := retro.VoteRetroItem(e.ctx, connect.NewRequest(&jirav1.VoteRetroItemRequest{Id: "nope", Delta: 1})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("vote on missing item: want NotFound, got %v", err)
+	}
+}
+
+// Dropping into the same gap over and over halves it each time; the server renumbers before ranks collide.
+func TestRankRebalance(t *testing.T) {
+	e := setup(t)
+	hc := e.authed()
+	issues := jirav1connect.NewIssueServiceClient(hc, e.url)
+	projects := jirav1connect.NewProjectServiceClient(hc, e.url)
+	pl, _ := projects.ListProjects(e.ctx, connect.NewRequest(&jirav1.ListProjectsRequest{}))
+	pid := pl.Msg.Projects[0].Id
+	mk := func(title string) *jirav1.Issue {
+		r, err := issues.CreateIssue(e.ctx, connect.NewRequest(&jirav1.CreateIssueRequest{ProjectId: pid, Title: title}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Msg.Issue
+	}
+	lo, hi, mover := mk("lo"), mk("hi"), mk("mover")
+	left, right := lo.Rank, hi.Rank
+	rebalanced := false
+	for n := 0; n < 60 && !rebalanced; n++ {
+		mid := (left + right) / 2
+		r, err := issues.MoveIssue(e.ctx, connect.NewRequest(&jirav1.MoveIssueRequest{Id: mover.Id, Rank: mid}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rebalanced = r.Msg.Rebalanced
+		right = mid // next drop lands between lo and the mover's old spot
+	}
+	if !rebalanced {
+		t.Fatal("ranks were never rebalanced")
+	}
+	got := map[string]float64{}
+	list, _ := issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid}))
+	for i, is := range list.Msg.Issues {
+		got[is.Id] = is.Rank
+		if i > 0 && is.Rank-list.Msg.Issues[i-1].Rank < 1 {
+			t.Fatalf("ranks still crowded after rebalance: %v vs %v", list.Msg.Issues[i-1].Rank, is.Rank)
+		}
+	}
+	if !(got[lo.Id] < got[mover.Id] && got[mover.Id] < got[hi.Id]) {
+		t.Fatalf("rebalance changed the order: lo=%v mover=%v hi=%v", got[lo.Id], got[mover.Id], got[hi.Id])
+	}
+}
+
+func TestListIssuesOpenSprintsAndLimit(t *testing.T) {
+	e := setup(t)
+	hc := e.authed()
+	issues := jirav1connect.NewIssueServiceClient(hc, e.url)
+	projects := jirav1connect.NewProjectServiceClient(hc, e.url)
+	sprints := jirav1connect.NewSprintServiceClient(hc, e.url)
+	pl, _ := projects.ListProjects(e.ctx, connect.NewRequest(&jirav1.ListProjectsRequest{}))
+	pid := pl.Msg.Projects[0].Id
+	sl, _ := sprints.ListSprints(e.ctx, connect.NewRequest(&jirav1.ListSprintsRequest{ProjectId: pid}))
+	closed := map[string]bool{}
+	for _, sp := range sl.Msg.Sprints {
+		if sp.Status == jirav1.SprintStatus_SPRINT_STATUS_CLOSED {
+			closed[sp.Id] = true
+		}
+	}
+	all, _ := issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid}))
+	open, err := issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid, OpenSprintsOnly: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 0
+	for _, is := range all.Msg.Issues {
+		if is.Type == jirav1.IssueType_ISSUE_TYPE_EPIC || !closed[is.SprintId] {
+			want++
+		}
+	}
+	if len(open.Msg.Issues) != want || want == len(all.Msg.Issues) {
+		t.Fatalf("open_sprints_only: got %d, want %d (of %d)", len(open.Msg.Issues), want, len(all.Msg.Issues))
+	}
+
+	// Make sure several keys share a prefix, then check the exact one wins a 1-item page.
+	for len(all.Msg.Issues) < 12 {
+		if _, err := issues.CreateIssue(e.ctx, connect.NewRequest(&jirav1.CreateIssueRequest{ProjectId: pid, Title: "filler"})); err != nil {
+			t.Fatal(err)
+		}
+		all, _ = issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid}))
+	}
+	key := pl.Msg.Projects[0].Key + "-1"
+	page, err := issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid, Search: key, Limit: 1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Msg.Issues) != 1 || page.Msg.Issues[0].Key != key {
+		t.Fatalf("limit 1 search %q: got %+v", key, page.Msg.Issues)
+	}
+}
+
+// Concurrent edits to one issue must leave a consistent history chain (each old_value is the previous
+// new_value): burndown replays it. Reading the issue outside the write transaction broke this.
+func TestConcurrentEditsKeepHistoryChain(t *testing.T) {
+	e := setup(t)
+	hc := e.authed()
+	issues := jirav1connect.NewIssueServiceClient(hc, e.url)
+	projects := jirav1connect.NewProjectServiceClient(hc, e.url)
+	pl, _ := projects.ListProjects(e.ctx, connect.NewRequest(&jirav1.ListProjectsRequest{}))
+	is, err := issues.CreateIssue(e.ctx, connect.NewRequest(&jirav1.CreateIssueRequest{ProjectId: pl.Msg.Projects[0].Id, Title: "contended"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := is.Msg.Issue.Id
+	const n = 12
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := 1; i <= n; i++ {
+		wg.Add(1)
+		go func(p int32) {
+			defer wg.Done()
+			_, err := issues.UpdateIssue(e.ctx, connect.NewRequest(&jirav1.UpdateIssueRequest{Id: id, StoryPoints: &p}))
+			errs <- err
+		}(int32(i))
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := e.store.Query(e.ctx, `SELECT old_value, new_value FROM issue_history WHERE issue_id = ? AND field = 'story_points' ORDER BY created_at`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	prev, count := "0", 0
+	for rows.Next() {
+		var o, nv string
+		if err := rows.Scan(&o, &nv); err != nil {
+			t.Fatal(err)
+		}
+		if o != prev {
+			t.Fatalf("history chain broken at row %d: old_value %s, previous new_value %s", count, o, prev)
+		}
+		prev = nv
+		count++
+	}
+	got, _ := issues.GetIssue(e.ctx, connect.NewRequest(&jirav1.GetIssueRequest{Id: id}))
+	if prev != strconv.Itoa(int(got.Msg.Issue.StoryPoints)) {
+		t.Fatalf("last history value %s != current points %d", prev, got.Msg.Issue.StoryPoints)
 	}
 }

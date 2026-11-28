@@ -194,8 +194,8 @@ export const JA: Record<string, string> = {
   Try: 'Try',
   'Add to {name}': '{name} に追加',
   'Add to {name}…': '{name} に追加…',
-  'Vote up': '賛成する',
-  'Vote down': '反対する',
+  'Vote': '投票する',
+  'Remove vote': '投票を取り消す',
   'Delete item': 'アイテムを削除',
 
   // --- 設定 ---

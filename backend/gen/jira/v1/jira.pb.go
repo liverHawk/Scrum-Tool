@@ -1297,15 +1297,17 @@ func (x *IssueHistory) GetCreatedAt() string {
 }
 
 type RetroItem struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	SprintId      string                 `protobuf:"bytes,2,opt,name=sprint_id,json=sprintId,proto3" json:"sprint_id,omitempty"`
-	Category      RetroCategory          `protobuf:"varint,3,opt,name=category,proto3,enum=jira.v1.RetroCategory" json:"category,omitempty"`
-	Content       string                 `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
-	AuthorId      string                 `protobuf:"bytes,5,opt,name=author_id,json=authorId,proto3" json:"author_id,omitempty"`
-	AuthorName    string                 `protobuf:"bytes,6,opt,name=author_name,json=authorName,proto3" json:"author_name,omitempty"`
-	Votes         int32                  `protobuf:"varint,7,opt,name=votes,proto3" json:"votes,omitempty"`
-	CreatedAt     string                 `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Id         string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	SprintId   string                 `protobuf:"bytes,2,opt,name=sprint_id,json=sprintId,proto3" json:"sprint_id,omitempty"`
+	Category   RetroCategory          `protobuf:"varint,3,opt,name=category,proto3,enum=jira.v1.RetroCategory" json:"category,omitempty"`
+	Content    string                 `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
+	AuthorId   string                 `protobuf:"bytes,5,opt,name=author_id,json=authorId,proto3" json:"author_id,omitempty"`
+	AuthorName string                 `protobuf:"bytes,6,opt,name=author_name,json=authorName,proto3" json:"author_name,omitempty"`
+	Votes      int32                  `protobuf:"varint,7,opt,name=votes,proto3" json:"votes,omitempty"`
+	CreatedAt  string                 `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Whether the caller has voted for this item; each user votes at most once per item.
+	VotedByMe     bool `protobuf:"varint,9,opt,name=voted_by_me,json=votedByMe,proto3" json:"voted_by_me,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1394,6 +1396,13 @@ func (x *RetroItem) GetCreatedAt() string {
 		return x.CreatedAt
 	}
 	return ""
+}
+
+func (x *RetroItem) GetVotedByMe() bool {
+	if x != nil {
+		return x.VotedByMe
+	}
+	return false
 }
 
 // Sign-in happens via the Google OAuth redirect (/auth/google/login), not an RPC.
@@ -3030,15 +3039,20 @@ func (x *SearchIssuesResponse) GetIssues() []*Issue {
 }
 
 type ListIssuesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	SprintId      string                 `protobuf:"bytes,2,opt,name=sprint_id,json=sprintId,proto3" json:"sprint_id,omitempty"`
-	EpicId        string                 `protobuf:"bytes,3,opt,name=epic_id,json=epicId,proto3" json:"epic_id,omitempty"`
-	Type          IssueType              `protobuf:"varint,4,opt,name=type,proto3,enum=jira.v1.IssueType" json:"type,omitempty"`
-	Priority      IssuePriority          `protobuf:"varint,5,opt,name=priority,proto3,enum=jira.v1.IssuePriority" json:"priority,omitempty"`
-	StatusId      string                 `protobuf:"bytes,6,opt,name=status_id,json=statusId,proto3" json:"status_id,omitempty"`
-	Search        string                 `protobuf:"bytes,7,opt,name=search,proto3" json:"search,omitempty"`
-	BacklogOnly   bool                   `protobuf:"varint,8,opt,name=backlog_only,json=backlogOnly,proto3" json:"backlog_only,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId   string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	SprintId    string                 `protobuf:"bytes,2,opt,name=sprint_id,json=sprintId,proto3" json:"sprint_id,omitempty"`
+	EpicId      string                 `protobuf:"bytes,3,opt,name=epic_id,json=epicId,proto3" json:"epic_id,omitempty"`
+	Type        IssueType              `protobuf:"varint,4,opt,name=type,proto3,enum=jira.v1.IssueType" json:"type,omitempty"`
+	Priority    IssuePriority          `protobuf:"varint,5,opt,name=priority,proto3,enum=jira.v1.IssuePriority" json:"priority,omitempty"`
+	StatusId    string                 `protobuf:"bytes,6,opt,name=status_id,json=statusId,proto3" json:"status_id,omitempty"`
+	Search      string                 `protobuf:"bytes,7,opt,name=search,proto3" json:"search,omitempty"`
+	BacklogOnly bool                   `protobuf:"varint,8,opt,name=backlog_only,json=backlogOnly,proto3" json:"backlog_only,omitempty"`
+	// Skip issues of closed sprints (epics are always kept). Closed sprints grow forever and their issues
+	// are done, so screens that plan ahead leave them out.
+	OpenSprintsOnly bool `protobuf:"varint,9,opt,name=open_sprints_only,json=openSprintsOnly,proto3" json:"open_sprints_only,omitempty"`
+	// Max issues to return; 0 = no limit. With search, an exact key match comes first.
+	Limit         int32 `protobuf:"varint,10,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3127,6 +3141,20 @@ func (x *ListIssuesRequest) GetBacklogOnly() bool {
 		return x.BacklogOnly
 	}
 	return false
+}
+
+func (x *ListIssuesRequest) GetOpenSprintsOnly() bool {
+	if x != nil {
+		return x.OpenSprintsOnly
+	}
+	return false
+}
+
+func (x *ListIssuesRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
 }
 
 type ListIssuesResponse struct {
@@ -3842,8 +3870,11 @@ func (x *MoveIssueRequest) GetRank() float64 {
 }
 
 type MoveIssueResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Issue         *Issue                 `protobuf:"bytes,1,opt,name=issue,proto3" json:"issue,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Issue *Issue                 `protobuf:"bytes,1,opt,name=issue,proto3" json:"issue,omitempty"`
+	// True when ranks ran out of precision and every issue in the project was renumbered; the client's
+	// cached ranks are stale, so it must reload.
+	Rebalanced    bool `protobuf:"varint,2,opt,name=rebalanced,proto3" json:"rebalanced,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3883,6 +3914,13 @@ func (x *MoveIssueResponse) GetIssue() *Issue {
 		return x.Issue
 	}
 	return nil
+}
+
+func (x *MoveIssueResponse) GetRebalanced() bool {
+	if x != nil {
+		return x.Rebalanced
+	}
+	return false
 }
 
 type AddCommentRequest struct {
@@ -6381,7 +6419,7 @@ const file_jira_v1_jira_proto_rawDesc = "" +
 	"\told_value\x18\x06 \x01(\tR\boldValue\x12\x1b\n" +
 	"\tnew_value\x18\a \x01(\tR\bnewValue\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\b \x01(\tR\tcreatedAt\"\xf9\x01\n" +
+	"created_at\x18\b \x01(\tR\tcreatedAt\"\x99\x02\n" +
 	"\tRetroItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tsprint_id\x18\x02 \x01(\tR\bsprintId\x122\n" +
@@ -6392,7 +6430,8 @@ const file_jira_v1_jira_proto_rawDesc = "" +
 	"authorName\x12\x14\n" +
 	"\x05votes\x18\a \x01(\x05R\x05votes\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\b \x01(\tR\tcreatedAt\"\x0f\n" +
+	"created_at\x18\b \x01(\tR\tcreatedAt\x12\x1e\n" +
+	"\vvoted_by_me\x18\t \x01(\bR\tvotedByMe\"\x0f\n" +
 	"\rLogoutRequest\"\x10\n" +
 	"\x0eLogoutResponse\"\x0e\n" +
 	"\fGetMeRequest\"2\n" +
@@ -6477,7 +6516,7 @@ const file_jira_v1_jira_proto_rawDesc = "" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x14\n" +
 	"\x05query\x18\x02 \x01(\tR\x05query\">\n" +
 	"\x14SearchIssuesResponse\x12&\n" +
-	"\x06issues\x18\x01 \x03(\v2\x0e.jira.v1.IssueR\x06issues\"\x9c\x02\n" +
+	"\x06issues\x18\x01 \x03(\v2\x0e.jira.v1.IssueR\x06issues\"\xde\x02\n" +
 	"\x11ListIssuesRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1b\n" +
@@ -6487,7 +6526,10 @@ const file_jira_v1_jira_proto_rawDesc = "" +
 	"\bpriority\x18\x05 \x01(\x0e2\x16.jira.v1.IssuePriorityR\bpriority\x12\x1b\n" +
 	"\tstatus_id\x18\x06 \x01(\tR\bstatusId\x12\x16\n" +
 	"\x06search\x18\a \x01(\tR\x06search\x12!\n" +
-	"\fbacklog_only\x18\b \x01(\bR\vbacklogOnly\"<\n" +
+	"\fbacklog_only\x18\b \x01(\bR\vbacklogOnly\x12*\n" +
+	"\x11open_sprints_only\x18\t \x01(\bR\x0fopenSprintsOnly\x12\x14\n" +
+	"\x05limit\x18\n" +
+	" \x01(\x05R\x05limit\"<\n" +
 	"\x12ListIssuesResponse\x12&\n" +
 	"\x06issues\x18\x01 \x03(\v2\x0e.jira.v1.IssueR\x06issues\"!\n" +
 	"\x0fGetIssueRequest\x12\x0e\n" +
@@ -6565,9 +6607,12 @@ const file_jira_v1_jira_proto_rawDesc = "" +
 	"\tstatus_id\x18\x02 \x01(\tR\bstatusId\x12\x1b\n" +
 	"\tsprint_id\x18\x03 \x01(\tR\bsprintId\x12#\n" +
 	"\rupdate_sprint\x18\x04 \x01(\bR\fupdateSprint\x12\x12\n" +
-	"\x04rank\x18\x05 \x01(\x01R\x04rank\"9\n" +
+	"\x04rank\x18\x05 \x01(\x01R\x04rank\"Y\n" +
 	"\x11MoveIssueResponse\x12$\n" +
-	"\x05issue\x18\x01 \x01(\v2\x0e.jira.v1.IssueR\x05issue\"B\n" +
+	"\x05issue\x18\x01 \x01(\v2\x0e.jira.v1.IssueR\x05issue\x12\x1e\n" +
+	"\n" +
+	"rebalanced\x18\x02 \x01(\bR\n" +
+	"rebalanced\"B\n" +
 	"\x11AddCommentRequest\x12\x19\n" +
 	"\bissue_id\x18\x01 \x01(\tR\aissueId\x12\x12\n" +
 	"\x04body\x18\x02 \x01(\tR\x04body\"@\n" +

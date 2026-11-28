@@ -70,6 +70,10 @@ func CreateSession(ctx context.Context, s *db.Store, userID string) (string, tim
 	if err != nil {
 		return "", time.Time{}, err
 	}
+	// Expired rows are otherwise only removed when their token is presented again, which an abandoned
+	// browser never does. Sweeping on sign-in keeps the table bounded. Both sides are fixed-width UTC
+	// RFC 3339, so the string comparison is chronological. Best effort: a failure doesn't block sign-in.
+	_, _ = s.Exec(ctx, `DELETE FROM sessions WHERE expires_at < ?`, now.Format(timeLayout))
 	return token, expires, nil
 }
 

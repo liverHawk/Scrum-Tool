@@ -178,6 +178,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 			continue
 		}
 		version := entry.Name()
+		// Most migrations are portable; a `.postgres.sql` / `.sqlite.sql` file runs on that dialect only.
+		if strings.HasSuffix(version, ".postgres.sql") && s.Dialect != DialectPostgres ||
+			strings.HasSuffix(version, ".sqlite.sql") && s.Dialect != DialectSQLite {
+			continue
+		}
 		var exists int
 		err := s.QueryRow(ctx, "SELECT COUNT(*) FROM schema_migrations WHERE version = ?", version).Scan(&exists)
 		if err != nil {

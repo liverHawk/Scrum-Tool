@@ -2,6 +2,8 @@ package service_test
 
 import (
 	"context"
+	"database/sql"
+	"os"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -23,13 +25,38 @@ type env struct {
 	store *db.Store
 }
 
-func setup(t *testing.T) *env {
+// openTestDB returns a fresh in-memory SQLite store, or, when TEST_DATABASE_URL is set (a postgres://
+// URL of a throwaway database), that database with its public schema wiped first. The SQL must stay
+// portable, and this is how to check the Postgres side:
+//
+//	TEST_DATABASE_URL=postgres://... go test -p 1 ./internal/service/
+func openTestDB(t *testing.T) *db.Store {
 	t.Helper()
-	ctx := context.Background()
-	store, err := db.Open("file::memory:")
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		url = "file::memory:"
+	} else {
+		raw, err := sql.Open("pgx", url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = raw.Exec(`DROP SCHEMA public CASCADE; CREATE SCHEMA public`)
+		raw.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := db.Open(url)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return store
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	ctx := context.Background()
+	store := openTestDB(t)
 	t.Cleanup(func() { store.Close() })
 	if err := db.SeedIfEmpty(ctx, store); err != nil {
 		t.Fatal(err)
@@ -42,6 +69,7 @@ func setup(t *testing.T) *env {
 	if err := store.QueryRow(ctx, `SELECT id FROM users WHERE email = ?`, "demo@example.com").Scan(&uid); err != nil {
 		t.Fatal(err)
 	}
+	var err error
 	if e.token, _, err = auth.CreateSession(ctx, store, uid); err != nil {
 		t.Fatal(err)
 	}
