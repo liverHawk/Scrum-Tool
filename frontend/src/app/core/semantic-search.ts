@@ -33,6 +33,7 @@ export function semanticMatches(query: () => string): Signal<Issue[]> {
     const q = query().trim();
     const projectId = store.current()?.id;
     const mine = ++seq;
+    found.set([]); // drop the previous query's hits now, whether or not a new lookup follows
     // Skip one-character queries: they cost a paid call and the plain filter already handles them.
     if (q.length < 2 || !projectId) {
       return;

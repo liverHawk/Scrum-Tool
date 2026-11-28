@@ -24,8 +24,10 @@ type Deps struct {
 	Gemini       *Gemini // nil when GEMINI_API_KEY is unset
 	Search       *Search // nil when VERTEX_SEARCH_* is unset
 
-	syncOnce sync.Once
-	syncCh   chan string // queued issue ids for the search index worker
+	syncOnce    sync.Once
+	syncMu      sync.Mutex
+	syncPending map[string]struct{} // issue ids waiting for the search index worker (coalesced)
+	syncWake    chan struct{}
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }

@@ -158,28 +158,56 @@ func (s *Search) query(ctx context.Context, q, projectID string) ([]string, erro
 
 // ---- keeping the index in sync (best effort, never fails the request) ----------------
 
-// One worker applies index updates in order. Each job re-reads the issue from the DB, so the index always
-// converges on the latest state and a slow earlier job can never overwrite a newer one (or resurrect a
-// deleted issue).
+// One worker applies index updates. Pending ids are kept in a set, so repeated edits to one issue coalesce
+// and nothing is ever dropped. Each job re-reads the issue from the DB, so the index converges on the latest
+// state and a slow earlier job can never overwrite a newer one (or resurrect a deleted issue). A failed call
+// is retried a few times with backoff.
 func (d *Deps) startSyncWorker() {
 	d.syncOnce.Do(func() {
-		d.syncCh = make(chan string, 1024)
+		d.syncPending = map[string]struct{}{}
+		d.syncWake = make(chan struct{}, 1)
 		go func() {
-			for id := range d.syncCh {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				doc, err := d.loadIssueDoc(ctx, id)
-				if err == nil && doc == nil {
-					err = d.Search.remove(ctx, id)
-				} else if err == nil {
-					err = d.Search.upsert(ctx, *doc)
-				}
-				cancel()
-				if err != nil {
-					log.Printf("search sync %s: %v", id, err)
+			for range d.syncWake {
+				for {
+					d.syncMu.Lock()
+					var id string
+					for k := range d.syncPending {
+						id = k
+						break
+					}
+					delete(d.syncPending, id)
+					d.syncMu.Unlock()
+					if id == "" {
+						break
+					}
+					d.syncOne(id)
 				}
 			}
 		}()
 	})
+}
+
+func (d *Deps) syncOne(id string) {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * time.Second)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		var doc *issueDoc
+		if doc, err = d.loadIssueDoc(ctx, id); err == nil {
+			if doc == nil {
+				err = d.Search.remove(ctx, id)
+			} else {
+				err = d.Search.upsert(ctx, *doc)
+			}
+		}
+		cancel()
+		if err == nil {
+			return
+		}
+	}
+	log.Printf("search sync %s: giving up: %v", id, err)
 }
 
 // SyncIssue queues a re-index of one issue. The worker re-reads the DB, so an issue that no longer exists
@@ -189,10 +217,12 @@ func (d *Deps) SyncIssue(issueID string) {
 		return
 	}
 	d.startSyncWorker()
+	d.syncMu.Lock()
+	d.syncPending[issueID] = struct{}{}
+	d.syncMu.Unlock()
 	select {
-	case d.syncCh <- issueID:
-	default:
-		log.Printf("search sync %s: queue full, skipped (a restart re-adds existing issues but does not remove deleted ones)", issueID)
+	case d.syncWake <- struct{}{}:
+	default: // a wake-up is already pending
 	}
 }
 
@@ -228,8 +258,7 @@ func (d *Deps) loadIssueDoc(ctx context.Context, id string) (*issueDoc, error) {
 
 // ReindexAll queues every issue for the sync worker; run once in the background at startup so existing
 // data is searchable. Going through the worker keeps updates ordered with live edits, so a stale snapshot
-// can never overwrite a newer upsert or resurrect a deleted issue. Blocks (rather than drops) when the
-// queue is full.
+// can never overwrite a newer upsert or resurrect a deleted issue.
 func (d *Deps) ReindexAll(ctx context.Context) {
 	rows, err := d.Store.Query(ctx, `SELECT id FROM issues`)
 	if err != nil {
@@ -244,13 +273,8 @@ func (d *Deps) ReindexAll(ctx context.Context) {
 		}
 	}
 	rows.Close()
-	d.startSyncWorker()
 	for _, id := range ids {
-		select {
-		case d.syncCh <- id:
-		case <-ctx.Done():
-			return
-		}
+		d.SyncIssue(id)
 	}
 	log.Printf("search reindex: queued %d issues", len(ids))
 }

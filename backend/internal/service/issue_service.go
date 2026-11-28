@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -737,6 +738,9 @@ func (s *IssueService) SearchIssues(ctx context.Context, req *connect.Request[ji
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("semantic search is not configured: set VERTEX_SEARCH_PROJECT and VERTEX_SEARCH_DATASTORE"))
 	}
 	q := strings.TrimSpace(req.Msg.Query)
+	if utf8.RuneCountInString(q) > 200 {
+		return nil, errInvalid("query is too long (max 200 characters)")
+	}
 	if req.Msg.ProjectId == "" || q == "" {
 		return nil, errInvalid("project_id and query are required")
 	}
