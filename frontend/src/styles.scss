@@ -1,1 +1,147 @@
-/* You can add global styles to this file, and also import other style files */
+@use '@angular/material' as mat;
+
+html {
+  color-scheme: light dark;
+  @include mat.theme((
+    color: mat.$azure-palette,
+    typography: Roboto,
+    density: 0,
+  ));
+}
+
+html[data-theme='light'] { color-scheme: light; }
+html[data-theme='dark'] { color-scheme: dark; }
+
+// Figma "jira_layout" light palette. Dark mode keeps the stock azure tokens.
+@mixin figma-light {
+  --mat-sys-primary: #0b57d0;
+  --mat-sys-on-primary: #fff;
+  --mat-sys-primary-container: #d8e2ff;
+  --mat-sys-on-primary-container: #0041a2;
+  --mat-sys-secondary-container: #b6c8fe;
+  --mat-sys-on-secondary-container: #415382;
+  --mat-sys-surface: #faf8ff;
+  --mat-sys-background: #faf8ff;
+  --mat-sys-surface-container-lowest: #fff;
+  --mat-sys-surface-container-low: #f3f3fd;
+  --mat-sys-surface-container: #ededf8;
+  --mat-sys-surface-container-high: #e7e7f2;
+  --mat-sys-surface-container-highest: #e1e2ec;
+  --mat-sys-on-surface: #191b23;
+  --mat-sys-on-surface-variant: #424654;
+  --mat-sys-outline: #737785;
+  --mat-sys-outline-variant: #c3c6d6;
+}
+@media (prefers-color-scheme: light) {
+  html:not([data-theme='dark']) { @include figma-light; }
+}
+html[data-theme='light'] { @include figma-light; }
+
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--mat-sys-surface);
+  color: var(--mat-sys-on-surface);
+  font-family: Roboto, 'Helvetica Neue', sans-serif;
+}
+
+.page { padding: 24px; }
+.muted { color: var(--mat-sys-on-surface-variant); }
+.row { display: flex; align-items: center; gap: 8px; }
+.spacer { flex: 1; }
+.error-text { color: var(--mat-sys-error); }
+
+// A card being dragged is lifted with a primary outline (Board, Backlog).
+.cdk-drag-preview .card {
+  border-color: var(--mat-sys-primary);
+  box-shadow: var(--mat-sys-level3);
+}
+
+// Shared building blocks from the design.
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 20px; border-radius: 8px; cursor: pointer;
+  border: 1px solid transparent; background: var(--mat-sys-primary); color: var(--mat-sys-on-primary);
+  font: 500 14px/20px Roboto, sans-serif; letter-spacing: .1px; box-sizing: border-box;
+  mat-icon { font-size: 18px; width: 18px; height: 18px; }
+  &.outline { background: var(--mat-sys-surface-container-lowest); color: var(--mat-sys-on-surface); border-color: var(--mat-sys-outline-variant); }
+  &.tonal { background: var(--mat-sys-surface-container-high); color: var(--mat-sys-on-surface-variant); }
+  &.sm { height: 32px; padding: 0 14px; font-size: 12px; letter-spacing: .2px; }
+  &:disabled { opacity: .5; cursor: default; }
+}
+.icon-btn {
+  display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--mat-sys-on-surface-variant); cursor: pointer;
+  &:hover { background: var(--mat-sys-surface-container-highest); }
+  mat-icon { font-size: 20px; width: 20px; height: 20px; }
+}
+.page-head { margin-bottom: 24px;
+  h1 { margin: 0; font: 600 24px/32px Roboto, sans-serif; }
+  p { margin: 4px 0 0; font: 400 14px/20px Roboto, sans-serif; }
+}
+
+.pill {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 8px;
+  border-radius: 9999px; background: var(--mat-sys-surface-container-high); color: var(--mat-sys-on-surface);
+  font: 500 12px/16px Roboto, sans-serif; letter-spacing: .2px; box-sizing: border-box;
+}
+.avatar {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; flex: none;
+  background: var(--mat-sys-secondary-container); color: var(--mat-sys-on-secondary-container);
+  font: 500 11px/16px Roboto, sans-serif; letter-spacing: .3px;
+}
+
+// Dialogs follow the design: 16px corners, no inner padding (each dialog lays itself out).
+.figma-dialog {
+  --mat-dialog-container-shape: 16px;
+  --mat-dialog-container-color: var(--mat-sys-surface-container-lowest);
+  .mat-mdc-dialog-surface { overflow: hidden; }
+}
+
+// Form pieces shared by dialogs and screens.
+.chip { padding: 2px 8px; border-radius: 9999px; background: var(--mat-sys-surface-container-high); color: var(--mat-sys-on-surface-variant); font: 500 12px/16px Roboto, sans-serif; letter-spacing: .2px; }
+.box { box-sizing: border-box; border: 1px solid var(--mat-sys-outline-variant); border-radius: 8px; background: var(--mat-sys-surface-container-lowest); }
+.seg { display: inline-flex; padding: 2px; border: 1px solid var(--mat-sys-outline-variant); border-radius: 8px; background: var(--mat-sys-surface-container);
+  button { padding: 2px 12px; border: 0; border-radius: 6px; background: none; color: var(--mat-sys-on-surface-variant); font: 500 12px/20px Roboto, sans-serif; cursor: pointer; }
+  button.on { background: var(--mat-sys-surface-container-lowest); color: var(--mat-sys-on-surface); }
+}
+.ai { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--mat-sys-primary) 40%, transparent); background: color-mix(in srgb, var(--mat-sys-primary) 8%, transparent);
+  color: var(--mat-sys-primary); font: 500 12px/16px Roboto, sans-serif; letter-spacing: .2px;
+  mat-icon { font-size: 14px; width: 14px; height: 14px; }
+  &:disabled { opacity: .5; cursor: default; }
+  &.pill-s { height: 20px; padding: 0 8px; border: 0; border-radius: 9999px; background: var(--mat-sys-primary-container); font-size: 11px; }
+}
+// Native <select> with a chevron: <label class="sel"><select>…</select><mat-icon>expand_more</mat-icon></label>
+.sel { position: relative; display: block;
+  select { appearance: none; box-sizing: border-box; width: 100%; height: 36px; padding: 0 32px 0 10px; border: 1px solid var(--mat-sys-outline-variant); border-radius: 8px;
+    background: var(--mat-sys-surface-container-lowest); color: var(--mat-sys-on-surface); font: 500 13px/20px Roboto, sans-serif; cursor: pointer; }
+  mat-icon { position: absolute; right: 8px; top: 9px; font-size: 18px; width: 18px; height: 18px; pointer-events: none; color: var(--mat-sys-on-surface-variant); }
+}
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: -1px; }
+
+// White content cards (Reports, Settings, Retro summary) and plain inputs.
+.panel-card { box-sizing: border-box; padding: 20px; background: var(--mat-sys-surface-container-lowest); border: 1px solid var(--mat-sys-outline-variant); border-radius: 16px;
+  h2 { margin: 0; font: 600 16px/24px Roboto, sans-serif; }
+  .sub { margin: 0; font: 400 12px/16px Roboto, sans-serif; color: var(--mat-sys-on-surface-variant); }
+}
+.input { box-sizing: border-box; width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--mat-sys-outline-variant); border-radius: 8px;
+  background: var(--mat-sys-surface-container-lowest); color: inherit; font: 400 14px/20px Roboto, sans-serif;
+  &::placeholder { color: var(--mat-sys-on-surface-variant); opacity: .8; }
+}
+textarea.input { height: auto; padding: 8px 12px; resize: vertical; display: block; }
+.flabel { display: block; margin-bottom: 6px; font: 500 12px/16px Roboto, sans-serif; letter-spacing: .2px; }
+.btn.danger { background: var(--mat-sys-error); color: var(--mat-sys-on-error); }
+.dotc { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+
+// Dialog chrome (Create issue, sprint dialogs).
+.dlg-hd { display: flex; align-items: center; gap: 12px; height: 64px; padding: 0 16px 0 24px; box-sizing: border-box;
+  background: var(--mat-sys-surface-container-low); border-bottom: 1px solid var(--mat-sys-outline-variant);
+  h2 { flex: 1; margin: 0; font: 500 16px/24px Roboto, sans-serif; }
+}
+.dlg-body { padding: 24px; font: 400 14px/20px Roboto, sans-serif; p { margin: 0 0 16px; } }
+.dlg-ft { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--mat-sys-outline-variant); }
+.dlg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; .full { grid-column: 1 / -1; } }
+.dlg-body .input, .dlg-body .sel select { height: 36px; }
+.dlg-body .sel mat-icon { top: 9px; }
+.dlg-body textarea.input { height: auto; }
+.btn.text { background: none; color: var(--mat-sys-on-surface); border-color: transparent; &:hover { background: var(--mat-sys-surface-container); } }
+.btn.sm-dlg { height: 36px; padding: 0 16px; }
