@@ -83,6 +83,7 @@ const LINK_LABEL: Record<number, string> = {
     .bubble .who .muted { font-weight: 400; }
     .btn-row { display: flex; justify-content: flex-end; margin-top: 8px; }
     .btn-row .btn { height: 32px; padding: 0 14px; font-size: 12px; }
+    .more { height: 28px; padding: 0 12px; font-size: 12px; margin: 4px 0 8px; }
     .history { margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--mat-sys-outline-variant); font: 400 12px/20px Roboto, sans-serif; }
     .history b { display: block; font-weight: 500; margin-bottom: 2px; }
 
@@ -176,6 +177,9 @@ const LINK_LABEL: Record<number, string> = {
           </div>
 
           <h3>{{ 'Comments' | t }}</h3>
+          @if (d.commentsPageToken) {
+            <button class="btn tonal more" (click)="olderComments()" [disabled]="paging()">{{ 'Show older comments' | t }}</button>
+          }
           @for (c of d.comments; track c.id) {
             <div class="comment">
               <span class="avatar">{{ initials(c.authorName) }}</span>
@@ -194,6 +198,9 @@ const LINK_LABEL: Record<number, string> = {
           <div class="history">
             <b>{{ 'History' | t }}</b>
             @for (h of d.history; track h.id) { <div class="muted">{{ h.actorName || ('system' | t) }} {{ describe(h) }} · {{ i18n.shortDate(h.createdAt, true) }}</div> }
+            @if (d.historyPageToken) {
+              <button class="btn tonal more" (click)="moreHistory()" [disabled]="paging()">{{ 'Show more history' | t }}</button>
+            }
           </div>
         </div>
 
@@ -282,7 +289,11 @@ export class IssueDialog {
   protected readonly linkLabel = LINK_LABEL;
   protected readonly linkTypes = [LinkType.BLOCKS, LinkType.BLOCKED_BY, LinkType.RELATES_TO, LinkType.DUPLICATES];
 
-  protected readonly data = signal<{ issue?: Issue; subtasks: Issue[]; comments: Comment[]; links: IssueLink[]; history: IssueHistory[] } | null>(null);
+  protected readonly data = signal<{
+    issue?: Issue; subtasks: Issue[]; comments: Comment[]; links: IssueLink[]; history: IssueHistory[];
+    commentsPageToken: string; historyPageToken: string;
+  } | null>(null);
+  protected readonly paging = signal(false);
   protected readonly epics = signal<Issue[]>([]);
   protected readonly candidates = signal<Issue[]>([]);
   protected readonly error = signal('');
@@ -321,6 +332,37 @@ export class IssueDialog {
     });
   }
 
+  /** Prepends the next page of older comments (GetIssue only returns the latest ones). */
+  protected async olderComments(): Promise<void> {
+    const d = this.data();
+    if (!d?.commentsPageToken || this.paging()) return;
+    this.paging.set(true);
+    try {
+      const r = await this.rpc.issue.listComments({ issueId: this.input.issueId, pageToken: d.commentsPageToken });
+      // A reload (after an edit) replaces data with fresh latest pages; drop this stale page then.
+      if (this.data() === d) this.data.set({ ...d, comments: [...r.comments, ...d.comments], commentsPageToken: r.nextPageToken });
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    } finally {
+      this.paging.set(false);
+    }
+  }
+
+  /** Appends the next page of older history rows. */
+  protected async moreHistory(): Promise<void> {
+    const d = this.data();
+    if (!d?.historyPageToken || this.paging()) return;
+    this.paging.set(true);
+    try {
+      const r = await this.rpc.issue.listIssueHistory({ issueId: this.input.issueId, pageToken: d.historyPageToken });
+      if (this.data() === d) this.data.set({ ...d, history: [...d.history, ...r.history], historyPageToken: r.nextPageToken });
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    } finally {
+      this.paging.set(false);
+    }
+  }
+
   private async load(): Promise<void> {
     try {
       this.data.set(await this.rpc.issue.getIssue({ id: this.input.issueId }));
@@ -347,7 +389,7 @@ export class IssueDialog {
     if (!p) return;
     const seq = ++this.candidateSeq;
     try {
-      const res = await this.rpc.issue.listIssues({ projectId: p.id, search: q, limit: 20 });
+      const res = await this.rpc.issue.listIssues({ projectId: p.id, search: q, pageSize: 20 });
       if (seq === this.candidateSeq) this.candidates.set(res.issues);
     } catch {
       /* lookups are optional; the dialog still works without them */

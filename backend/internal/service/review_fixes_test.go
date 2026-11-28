@@ -360,7 +360,7 @@ func TestListIssuesOpenSprintsAndLimit(t *testing.T) {
 		all, _ = issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid}))
 	}
 	key := pl.Msg.Projects[0].Key + "-1"
-	page, err := issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid, Search: key, Limit: 1}))
+	page, err := issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid, Search: key, PageSize: 1}))
 	if err != nil {
 		t.Fatal(err)
 	}

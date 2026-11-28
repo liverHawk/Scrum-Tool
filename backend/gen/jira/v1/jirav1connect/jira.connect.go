@@ -122,6 +122,12 @@ const (
 	// IssueServiceDeleteIssueLinkProcedure is the fully-qualified name of the IssueService's
 	// DeleteIssueLink RPC.
 	IssueServiceDeleteIssueLinkProcedure = "/jira.v1.IssueService/DeleteIssueLink"
+	// IssueServiceListCommentsProcedure is the fully-qualified name of the IssueService's ListComments
+	// RPC.
+	IssueServiceListCommentsProcedure = "/jira.v1.IssueService/ListComments"
+	// IssueServiceListIssueHistoryProcedure is the fully-qualified name of the IssueService's
+	// ListIssueHistory RPC.
+	IssueServiceListIssueHistoryProcedure = "/jira.v1.IssueService/ListIssueHistory"
 	// SprintServiceListSprintsProcedure is the fully-qualified name of the SprintService's ListSprints
 	// RPC.
 	SprintServiceListSprintsProcedure = "/jira.v1.SprintService/ListSprints"
@@ -721,6 +727,8 @@ type IssueServiceClient interface {
 	DeleteComment(context.Context, *connect.Request[v1.DeleteCommentRequest]) (*connect.Response[v1.DeleteCommentResponse], error)
 	CreateIssueLink(context.Context, *connect.Request[v1.CreateIssueLinkRequest]) (*connect.Response[v1.CreateIssueLinkResponse], error)
 	DeleteIssueLink(context.Context, *connect.Request[v1.DeleteIssueLinkRequest]) (*connect.Response[v1.DeleteIssueLinkResponse], error)
+	ListComments(context.Context, *connect.Request[v1.ListCommentsRequest]) (*connect.Response[v1.ListCommentsResponse], error)
+	ListIssueHistory(context.Context, *connect.Request[v1.ListIssueHistoryRequest]) (*connect.Response[v1.ListIssueHistoryResponse], error)
 }
 
 // NewIssueServiceClient constructs a client for the jira.v1.IssueService service. By default, it
@@ -800,22 +808,36 @@ func NewIssueServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(issueServiceMethods.ByName("DeleteIssueLink")),
 			connect.WithClientOptions(opts...),
 		),
+		listComments: connect.NewClient[v1.ListCommentsRequest, v1.ListCommentsResponse](
+			httpClient,
+			baseURL+IssueServiceListCommentsProcedure,
+			connect.WithSchema(issueServiceMethods.ByName("ListComments")),
+			connect.WithClientOptions(opts...),
+		),
+		listIssueHistory: connect.NewClient[v1.ListIssueHistoryRequest, v1.ListIssueHistoryResponse](
+			httpClient,
+			baseURL+IssueServiceListIssueHistoryProcedure,
+			connect.WithSchema(issueServiceMethods.ByName("ListIssueHistory")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // issueServiceClient implements IssueServiceClient.
 type issueServiceClient struct {
-	listIssues      *connect.Client[v1.ListIssuesRequest, v1.ListIssuesResponse]
-	getIssue        *connect.Client[v1.GetIssueRequest, v1.GetIssueResponse]
-	createIssue     *connect.Client[v1.CreateIssueRequest, v1.CreateIssueResponse]
-	updateIssue     *connect.Client[v1.UpdateIssueRequest, v1.UpdateIssueResponse]
-	deleteIssue     *connect.Client[v1.DeleteIssueRequest, v1.DeleteIssueResponse]
-	searchIssues    *connect.Client[v1.SearchIssuesRequest, v1.SearchIssuesResponse]
-	moveIssue       *connect.Client[v1.MoveIssueRequest, v1.MoveIssueResponse]
-	addComment      *connect.Client[v1.AddCommentRequest, v1.AddCommentResponse]
-	deleteComment   *connect.Client[v1.DeleteCommentRequest, v1.DeleteCommentResponse]
-	createIssueLink *connect.Client[v1.CreateIssueLinkRequest, v1.CreateIssueLinkResponse]
-	deleteIssueLink *connect.Client[v1.DeleteIssueLinkRequest, v1.DeleteIssueLinkResponse]
+	listIssues       *connect.Client[v1.ListIssuesRequest, v1.ListIssuesResponse]
+	getIssue         *connect.Client[v1.GetIssueRequest, v1.GetIssueResponse]
+	createIssue      *connect.Client[v1.CreateIssueRequest, v1.CreateIssueResponse]
+	updateIssue      *connect.Client[v1.UpdateIssueRequest, v1.UpdateIssueResponse]
+	deleteIssue      *connect.Client[v1.DeleteIssueRequest, v1.DeleteIssueResponse]
+	searchIssues     *connect.Client[v1.SearchIssuesRequest, v1.SearchIssuesResponse]
+	moveIssue        *connect.Client[v1.MoveIssueRequest, v1.MoveIssueResponse]
+	addComment       *connect.Client[v1.AddCommentRequest, v1.AddCommentResponse]
+	deleteComment    *connect.Client[v1.DeleteCommentRequest, v1.DeleteCommentResponse]
+	createIssueLink  *connect.Client[v1.CreateIssueLinkRequest, v1.CreateIssueLinkResponse]
+	deleteIssueLink  *connect.Client[v1.DeleteIssueLinkRequest, v1.DeleteIssueLinkResponse]
+	listComments     *connect.Client[v1.ListCommentsRequest, v1.ListCommentsResponse]
+	listIssueHistory *connect.Client[v1.ListIssueHistoryRequest, v1.ListIssueHistoryResponse]
 }
 
 // ListIssues calls jira.v1.IssueService.ListIssues.
@@ -873,6 +895,16 @@ func (c *issueServiceClient) DeleteIssueLink(ctx context.Context, req *connect.R
 	return c.deleteIssueLink.CallUnary(ctx, req)
 }
 
+// ListComments calls jira.v1.IssueService.ListComments.
+func (c *issueServiceClient) ListComments(ctx context.Context, req *connect.Request[v1.ListCommentsRequest]) (*connect.Response[v1.ListCommentsResponse], error) {
+	return c.listComments.CallUnary(ctx, req)
+}
+
+// ListIssueHistory calls jira.v1.IssueService.ListIssueHistory.
+func (c *issueServiceClient) ListIssueHistory(ctx context.Context, req *connect.Request[v1.ListIssueHistoryRequest]) (*connect.Response[v1.ListIssueHistoryResponse], error) {
+	return c.listIssueHistory.CallUnary(ctx, req)
+}
+
 // IssueServiceHandler is an implementation of the jira.v1.IssueService service.
 type IssueServiceHandler interface {
 	ListIssues(context.Context, *connect.Request[v1.ListIssuesRequest]) (*connect.Response[v1.ListIssuesResponse], error)
@@ -887,6 +919,8 @@ type IssueServiceHandler interface {
 	DeleteComment(context.Context, *connect.Request[v1.DeleteCommentRequest]) (*connect.Response[v1.DeleteCommentResponse], error)
 	CreateIssueLink(context.Context, *connect.Request[v1.CreateIssueLinkRequest]) (*connect.Response[v1.CreateIssueLinkResponse], error)
 	DeleteIssueLink(context.Context, *connect.Request[v1.DeleteIssueLinkRequest]) (*connect.Response[v1.DeleteIssueLinkResponse], error)
+	ListComments(context.Context, *connect.Request[v1.ListCommentsRequest]) (*connect.Response[v1.ListCommentsResponse], error)
+	ListIssueHistory(context.Context, *connect.Request[v1.ListIssueHistoryRequest]) (*connect.Response[v1.ListIssueHistoryResponse], error)
 }
 
 // NewIssueServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -962,6 +996,18 @@ func NewIssueServiceHandler(svc IssueServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(issueServiceMethods.ByName("DeleteIssueLink")),
 		connect.WithHandlerOptions(opts...),
 	)
+	issueServiceListCommentsHandler := connect.NewUnaryHandler(
+		IssueServiceListCommentsProcedure,
+		svc.ListComments,
+		connect.WithSchema(issueServiceMethods.ByName("ListComments")),
+		connect.WithHandlerOptions(opts...),
+	)
+	issueServiceListIssueHistoryHandler := connect.NewUnaryHandler(
+		IssueServiceListIssueHistoryProcedure,
+		svc.ListIssueHistory,
+		connect.WithSchema(issueServiceMethods.ByName("ListIssueHistory")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/jira.v1.IssueService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case IssueServiceListIssuesProcedure:
@@ -986,6 +1032,10 @@ func NewIssueServiceHandler(svc IssueServiceHandler, opts ...connect.HandlerOpti
 			issueServiceCreateIssueLinkHandler.ServeHTTP(w, r)
 		case IssueServiceDeleteIssueLinkProcedure:
 			issueServiceDeleteIssueLinkHandler.ServeHTTP(w, r)
+		case IssueServiceListCommentsProcedure:
+			issueServiceListCommentsHandler.ServeHTTP(w, r)
+		case IssueServiceListIssueHistoryProcedure:
+			issueServiceListIssueHistoryHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1037,6 +1087,14 @@ func (UnimplementedIssueServiceHandler) CreateIssueLink(context.Context, *connec
 
 func (UnimplementedIssueServiceHandler) DeleteIssueLink(context.Context, *connect.Request[v1.DeleteIssueLinkRequest]) (*connect.Response[v1.DeleteIssueLinkResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jira.v1.IssueService.DeleteIssueLink is not implemented"))
+}
+
+func (UnimplementedIssueServiceHandler) ListComments(context.Context, *connect.Request[v1.ListCommentsRequest]) (*connect.Response[v1.ListCommentsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jira.v1.IssueService.ListComments is not implemented"))
+}
+
+func (UnimplementedIssueServiceHandler) ListIssueHistory(context.Context, *connect.Request[v1.ListIssueHistoryRequest]) (*connect.Response[v1.ListIssueHistoryResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jira.v1.IssueService.ListIssueHistory is not implemented"))
 }
 
 // SprintServiceClient is a client for the jira.v1.SprintService service.

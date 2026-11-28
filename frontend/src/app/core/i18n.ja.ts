@@ -196,6 +196,8 @@ export const JA: Record<string, string> = {
   'Add to {name}…': '{name} に追加…',
   'Vote': '投票する',
   'Remove vote': '投票を取り消す',
+  'Show older comments': '以前のコメントを表示',
+  'Show more history': 'さらに履歴を表示',
   'Delete item': 'アイテムを削除',
 
   // --- 設定 ---

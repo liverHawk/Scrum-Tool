@@ -189,26 +189,45 @@ func (s *IssueService) ListIssues(ctx context.Context, req *connect.Request[jira
 		conds = append(conds, `(LOWER(i.title) LIKE ? ESCAPE '\' OR LOWER(i.key) LIKE ? ESCAPE '\')`)
 		args = append(args, like, like)
 	}
-	if m.Limit < 0 {
-		return nil, errInvalid("limit must be >= 0")
+	// page_size 0 keeps the old "everything" behaviour; otherwise offset paging (issues move while a
+	// client pages, so a keyset on rank would be no more stable).
+	size := 0
+	if m.PageSize != 0 {
+		var err error
+		if size, err = pageSize(m.PageSize, maxIssuePageSize); err != nil {
+			return nil, err
+		}
+	}
+	offset := 0
+	if f, err := decodeToken(m.PageToken, "issues", 1); err != nil {
+		return nil, err
+	} else if f != nil {
+		if offset, err = strconv.Atoi(f[0]); err != nil || offset < 0 || size == 0 {
+			return nil, errInvalid("invalid page_token")
+		}
 	}
 	suffix := "WHERE " + strings.Join(conds, " AND ")
-	if q != "" && m.Limit > 0 {
+	if q != "" && size > 0 {
 		// Typing DEMO-1 must still find DEMO-1 when DEMO-10..19 would fill the page.
 		suffix += " ORDER BY CASE WHEN LOWER(i.key) = ? THEN 0 ELSE 1 END, " + order
 		args = append(args, strings.ToLower(q))
 	} else {
 		suffix += " ORDER BY " + order
 	}
-	if m.Limit > 0 {
-		suffix += " LIMIT ?"
-		args = append(args, m.Limit)
+	if size > 0 {
+		suffix += " LIMIT ? OFFSET ?"
+		args = append(args, size+1, offset) // one extra row tells whether another page exists
 	}
 	list, err := queryIssues(ctx, s.Store, suffix, args...)
 	if err != nil {
 		return nil, errInternal(err)
 	}
-	return connect.NewResponse(&jirav1.ListIssuesResponse{Issues: list}), nil
+	out := &jirav1.ListIssuesResponse{Issues: list}
+	if size > 0 && len(list) > size {
+		out.Issues = list[:size]
+		out.NextPageToken = encodeToken("issues", strconv.Itoa(offset+size))
+	}
+	return connect.NewResponse(out), nil
 }
 
 func escapeLike(s string) string {
@@ -227,39 +246,137 @@ func (s *IssueService) GetIssue(ctx context.Context, req *connect.Request[jirav1
 		return nil, errInternal(err)
 	}
 
-	crows, err := s.Store.Query(ctx, `SELECT c.id, c.issue_id, c.author_id, u.name, u.avatar_url, c.body, c.created_at
-		FROM comments c JOIN users u ON u.id = c.author_id WHERE c.issue_id = ? ORDER BY c.created_at`, is.Id)
-	if err != nil {
-		return nil, errInternal(err)
+	if out.Comments, out.CommentsPageToken, err = s.listComments(ctx, is.Id, defaultPageSize, nil); err != nil {
+		return nil, err
 	}
-	for crows.Next() {
-		var c jirav1.Comment
-		if err := crows.Scan(&c.Id, &c.IssueId, &c.AuthorId, &c.AuthorName, &c.AuthorAvatarUrl, &c.Body, &c.CreatedAt); err != nil {
-			crows.Close()
-			return nil, errInternal(err)
-		}
-		out.Comments = append(out.Comments, &c)
-	}
-	crows.Close()
 
 	if out.Links, err = s.listLinks(ctx, is.Id); err != nil {
 		return nil, err
 	}
 
-	hrows, err := s.Store.Query(ctx, `SELECT h.id, h.issue_id, COALESCE(h.actor_id, ''), COALESCE(u.name, ''), h.field, h.old_value, h.new_value, h.created_at
-		FROM issue_history h LEFT JOIN users u ON u.id = h.actor_id WHERE h.issue_id = ? ORDER BY h.created_at DESC`, is.Id)
+	if out.History, out.HistoryPageToken, err = s.listHistory(ctx, is.Id, defaultPageSize, nil); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(out), nil
+}
+
+// olderThan is the keyset condition for rows strictly before (created_at, id) in (created_at, id) order.
+func olderThan(alias string) string {
+	return ` AND (` + alias + `.created_at < ? OR (` + alias + `.created_at = ? AND ` + alias + `.id < ?))`
+}
+
+// listComments returns up to size comments of an issue older than the cursor (nil = from the newest),
+// oldest first, plus a token for the next older page.
+func (s *IssueService) listComments(ctx context.Context, issueID string, size int, cursor []string) ([]*jirav1.Comment, string, error) {
+	q := `SELECT c.id, c.issue_id, c.author_id, u.name, u.avatar_url, c.body, c.created_at
+		FROM comments c JOIN users u ON u.id = c.author_id WHERE c.issue_id = ?`
+	args := []any{issueID}
+	if cursor != nil {
+		q += olderThan("c")
+		args = append(args, cursor[0], cursor[0], cursor[1])
+	}
+	q += ` ORDER BY c.created_at DESC, c.id DESC LIMIT ?`
+	args = append(args, size+1)
+	rows, err := s.Store.Query(ctx, q, args...)
 	if err != nil {
-		return nil, errInternal(err)
+		return nil, "", errInternal(err)
 	}
-	defer hrows.Close()
-	for hrows.Next() {
-		var h jirav1.IssueHistory
-		if err := hrows.Scan(&h.Id, &h.IssueId, &h.ActorId, &h.ActorName, &h.Field, &h.OldValue, &h.NewValue, &h.CreatedAt); err != nil {
-			return nil, errInternal(err)
+	defer rows.Close()
+	var list []*jirav1.Comment
+	for rows.Next() {
+		var c jirav1.Comment
+		if err := rows.Scan(&c.Id, &c.IssueId, &c.AuthorId, &c.AuthorName, &c.AuthorAvatarUrl, &c.Body, &c.CreatedAt); err != nil {
+			return nil, "", errInternal(err)
 		}
-		out.History = append(out.History, &h)
+		list = append(list, &c)
 	}
-	return connect.NewResponse(out), hrows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", errInternal(err)
+	}
+	next := ""
+	if len(list) > size {
+		list = list[:size]
+		last := list[size-1]
+		next = encodeToken("comments", last.CreatedAt, last.Id)
+	}
+	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 { // newest-first query, oldest-first result
+		list[i], list[j] = list[j], list[i]
+	}
+	return list, next, nil
+}
+
+// listHistory returns up to size history rows of an issue older than the cursor, newest first.
+func (s *IssueService) listHistory(ctx context.Context, issueID string, size int, cursor []string) ([]*jirav1.IssueHistory, string, error) {
+	q := `SELECT h.id, h.issue_id, COALESCE(h.actor_id, ''), COALESCE(u.name, ''), h.field, h.old_value, h.new_value, h.created_at
+		FROM issue_history h LEFT JOIN users u ON u.id = h.actor_id WHERE h.issue_id = ?`
+	args := []any{issueID}
+	if cursor != nil {
+		q += olderThan("h")
+		args = append(args, cursor[0], cursor[0], cursor[1])
+	}
+	q += ` ORDER BY h.created_at DESC, h.id DESC LIMIT ?`
+	args = append(args, size+1)
+	rows, err := s.Store.Query(ctx, q, args...)
+	if err != nil {
+		return nil, "", errInternal(err)
+	}
+	defer rows.Close()
+	var list []*jirav1.IssueHistory
+	for rows.Next() {
+		var h jirav1.IssueHistory
+		if err := rows.Scan(&h.Id, &h.IssueId, &h.ActorId, &h.ActorName, &h.Field, &h.OldValue, &h.NewValue, &h.CreatedAt); err != nil {
+			return nil, "", errInternal(err)
+		}
+		list = append(list, &h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", errInternal(err)
+	}
+	next := ""
+	if len(list) > size {
+		list = list[:size]
+		last := list[size-1]
+		next = encodeToken("history", last.CreatedAt, last.Id)
+	}
+	return list, next, nil
+}
+
+func (s *IssueService) ListComments(ctx context.Context, req *connect.Request[jirav1.ListCommentsRequest]) (*connect.Response[jirav1.ListCommentsResponse], error) {
+	size, err := pageSize(req.Msg.PageSize, maxPageSize)
+	if err != nil {
+		return nil, err
+	}
+	cursor, err := decodeToken(req.Msg.PageToken, "comments", 2)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.getIssue(ctx, req.Msg.IssueId); err != nil {
+		return nil, err
+	}
+	list, next, err := s.listComments(ctx, req.Msg.IssueId, size, cursor)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&jirav1.ListCommentsResponse{Comments: list, NextPageToken: next}), nil
+}
+
+func (s *IssueService) ListIssueHistory(ctx context.Context, req *connect.Request[jirav1.ListIssueHistoryRequest]) (*connect.Response[jirav1.ListIssueHistoryResponse], error) {
+	size, err := pageSize(req.Msg.PageSize, maxPageSize)
+	if err != nil {
+		return nil, err
+	}
+	cursor, err := decodeToken(req.Msg.PageToken, "history", 2)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.getIssue(ctx, req.Msg.IssueId); err != nil {
+		return nil, err
+	}
+	list, next, err := s.listHistory(ctx, req.Msg.IssueId, size, cursor)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&jirav1.ListIssueHistoryResponse{History: list, NextPageToken: next}), nil
 }
 
 // ---- Create -----------------------------------------------------------------------
@@ -820,7 +937,7 @@ func (s *IssueService) AddComment(ctx context.Context, req *connect.Request[jira
 		return nil, err
 	}
 	c := &jirav1.Comment{Id: uuid.NewString(), IssueId: req.Msg.IssueId, AuthorId: user.Id, AuthorName: user.Name,
-		AuthorAvatarUrl: user.AvatarUrl, Body: body, CreatedAt: now()}
+		AuthorAvatarUrl: user.AvatarUrl, Body: body, CreatedAt: historyNow()} // sub-second, so a page boundary never splits one second's comments arbitrarily
 	if _, err := s.Store.Exec(ctx, `INSERT INTO comments (id, issue_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)`,
 		c.Id, c.IssueId, c.AuthorId, c.Body, c.CreatedAt); err != nil {
 		return nil, errInternal(err)

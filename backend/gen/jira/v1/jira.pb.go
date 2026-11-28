@@ -3051,8 +3051,11 @@ type ListIssuesRequest struct {
 	// Skip issues of closed sprints (epics are always kept). Closed sprints grow forever and their issues
 	// are done, so screens that plan ahead leave them out.
 	OpenSprintsOnly bool `protobuf:"varint,9,opt,name=open_sprints_only,json=openSprintsOnly,proto3" json:"open_sprints_only,omitempty"`
-	// Max issues to return; 0 = no limit. With search, an exact key match comes first.
-	Limit         int32 `protobuf:"varint,10,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Max issues per page; 0 = everything in one response (the board and backlog need whole lists for
+	// their rank math). With search, an exact key match comes first.
+	PageSize int32 `protobuf:"varint,10,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// next_page_token from the previous page; empty for the first page.
+	PageToken     string `protobuf:"bytes,11,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3150,16 +3153,25 @@ func (x *ListIssuesRequest) GetOpenSprintsOnly() bool {
 	return false
 }
 
-func (x *ListIssuesRequest) GetLimit() int32 {
+func (x *ListIssuesRequest) GetPageSize() int32 {
 	if x != nil {
-		return x.Limit
+		return x.PageSize
 	}
 	return 0
 }
 
+func (x *ListIssuesRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
 type ListIssuesResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Issues        []*Issue               `protobuf:"bytes,1,rep,name=issues,proto3" json:"issues,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Issues []*Issue               `protobuf:"bytes,1,rep,name=issues,proto3" json:"issues,omitempty"`
+	// Non-empty when more issues follow; pass it back as page_token.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3199,6 +3211,13 @@ func (x *ListIssuesResponse) GetIssues() []*Issue {
 		return x.Issues
 	}
 	return nil
+}
+
+func (x *ListIssuesResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
 }
 
 type GetIssueRequest struct {
@@ -3246,14 +3265,18 @@ func (x *GetIssueRequest) GetId() string {
 }
 
 type GetIssueResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Issue         *Issue                 `protobuf:"bytes,1,opt,name=issue,proto3" json:"issue,omitempty"`
-	Subtasks      []*Issue               `protobuf:"bytes,2,rep,name=subtasks,proto3" json:"subtasks,omitempty"`
-	Comments      []*Comment             `protobuf:"bytes,3,rep,name=comments,proto3" json:"comments,omitempty"`
-	Links         []*IssueLink           `protobuf:"bytes,4,rep,name=links,proto3" json:"links,omitempty"`
-	History       []*IssueHistory        `protobuf:"bytes,5,rep,name=history,proto3" json:"history,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Issue    *Issue                 `protobuf:"bytes,1,opt,name=issue,proto3" json:"issue,omitempty"`
+	Subtasks []*Issue               `protobuf:"bytes,2,rep,name=subtasks,proto3" json:"subtasks,omitempty"`
+	// The latest comments, oldest first. comments_page_token is set when older ones exist (ListComments).
+	Comments []*Comment   `protobuf:"bytes,3,rep,name=comments,proto3" json:"comments,omitempty"`
+	Links    []*IssueLink `protobuf:"bytes,4,rep,name=links,proto3" json:"links,omitempty"`
+	// The latest history rows, newest first. history_page_token is set when older ones exist (ListIssueHistory).
+	History           []*IssueHistory `protobuf:"bytes,5,rep,name=history,proto3" json:"history,omitempty"`
+	CommentsPageToken string          `protobuf:"bytes,6,opt,name=comments_page_token,json=commentsPageToken,proto3" json:"comments_page_token,omitempty"`
+	HistoryPageToken  string          `protobuf:"bytes,7,opt,name=history_page_token,json=historyPageToken,proto3" json:"history_page_token,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *GetIssueResponse) Reset() {
@@ -3321,6 +3344,245 @@ func (x *GetIssueResponse) GetHistory() []*IssueHistory {
 	return nil
 }
 
+func (x *GetIssueResponse) GetCommentsPageToken() string {
+	if x != nil {
+		return x.CommentsPageToken
+	}
+	return ""
+}
+
+func (x *GetIssueResponse) GetHistoryPageToken() string {
+	if x != nil {
+		return x.HistoryPageToken
+	}
+	return ""
+}
+
+// Pages walk backwards in time from a GetIssue response or a previous page.
+type ListCommentsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	IssueId       string                 `protobuf:"bytes,1,opt,name=issue_id,json=issueId,proto3" json:"issue_id,omitempty"`
+	PageSize      int32                  `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"` // 0 = default (50); at most 200
+	PageToken     string                 `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCommentsRequest) Reset() {
+	*x = ListCommentsRequest{}
+	mi := &file_jira_v1_jira_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCommentsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCommentsRequest) ProtoMessage() {}
+
+func (x *ListCommentsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_jira_v1_jira_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCommentsRequest.ProtoReflect.Descriptor instead.
+func (*ListCommentsRequest) Descriptor() ([]byte, []int) {
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *ListCommentsRequest) GetIssueId() string {
+	if x != nil {
+		return x.IssueId
+	}
+	return ""
+}
+
+func (x *ListCommentsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListCommentsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type ListCommentsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Comments      []*Comment             `protobuf:"bytes,1,rep,name=comments,proto3" json:"comments,omitempty"`                                  // oldest first within the page
+	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"` // set when still older comments exist
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCommentsResponse) Reset() {
+	*x = ListCommentsResponse{}
+	mi := &file_jira_v1_jira_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCommentsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCommentsResponse) ProtoMessage() {}
+
+func (x *ListCommentsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_jira_v1_jira_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCommentsResponse.ProtoReflect.Descriptor instead.
+func (*ListCommentsResponse) Descriptor() ([]byte, []int) {
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *ListCommentsResponse) GetComments() []*Comment {
+	if x != nil {
+		return x.Comments
+	}
+	return nil
+}
+
+func (x *ListCommentsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+type ListIssueHistoryRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	IssueId       string                 `protobuf:"bytes,1,opt,name=issue_id,json=issueId,proto3" json:"issue_id,omitempty"`
+	PageSize      int32                  `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"` // 0 = default (50); at most 200
+	PageToken     string                 `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListIssueHistoryRequest) Reset() {
+	*x = ListIssueHistoryRequest{}
+	mi := &file_jira_v1_jira_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListIssueHistoryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListIssueHistoryRequest) ProtoMessage() {}
+
+func (x *ListIssueHistoryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_jira_v1_jira_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListIssueHistoryRequest.ProtoReflect.Descriptor instead.
+func (*ListIssueHistoryRequest) Descriptor() ([]byte, []int) {
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *ListIssueHistoryRequest) GetIssueId() string {
+	if x != nil {
+		return x.IssueId
+	}
+	return ""
+}
+
+func (x *ListIssueHistoryRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListIssueHistoryRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type ListIssueHistoryResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	History       []*IssueHistory        `protobuf:"bytes,1,rep,name=history,proto3" json:"history,omitempty"`                                    // newest first
+	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"` // set when still older rows exist
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListIssueHistoryResponse) Reset() {
+	*x = ListIssueHistoryResponse{}
+	mi := &file_jira_v1_jira_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListIssueHistoryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListIssueHistoryResponse) ProtoMessage() {}
+
+func (x *ListIssueHistoryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_jira_v1_jira_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListIssueHistoryResponse.ProtoReflect.Descriptor instead.
+func (*ListIssueHistoryResponse) Descriptor() ([]byte, []int) {
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *ListIssueHistoryResponse) GetHistory() []*IssueHistory {
+	if x != nil {
+		return x.History
+	}
+	return nil
+}
+
+func (x *ListIssueHistoryResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
 type CreateIssueRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
@@ -3343,7 +3605,7 @@ type CreateIssueRequest struct {
 
 func (x *CreateIssueRequest) Reset() {
 	*x = CreateIssueRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[50]
+	mi := &file_jira_v1_jira_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3355,7 +3617,7 @@ func (x *CreateIssueRequest) String() string {
 func (*CreateIssueRequest) ProtoMessage() {}
 
 func (x *CreateIssueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[50]
+	mi := &file_jira_v1_jira_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3368,7 +3630,7 @@ func (x *CreateIssueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateIssueRequest.ProtoReflect.Descriptor instead.
 func (*CreateIssueRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{50}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *CreateIssueRequest) GetProjectId() string {
@@ -3478,7 +3740,7 @@ type CreateIssueResponse struct {
 
 func (x *CreateIssueResponse) Reset() {
 	*x = CreateIssueResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[51]
+	mi := &file_jira_v1_jira_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3490,7 +3752,7 @@ func (x *CreateIssueResponse) String() string {
 func (*CreateIssueResponse) ProtoMessage() {}
 
 func (x *CreateIssueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[51]
+	mi := &file_jira_v1_jira_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3503,7 +3765,7 @@ func (x *CreateIssueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateIssueResponse.ProtoReflect.Descriptor instead.
 func (*CreateIssueResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{51}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *CreateIssueResponse) GetIssue() *Issue {
@@ -3536,7 +3798,7 @@ type UpdateIssueRequest struct {
 
 func (x *UpdateIssueRequest) Reset() {
 	*x = UpdateIssueRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[52]
+	mi := &file_jira_v1_jira_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3548,7 +3810,7 @@ func (x *UpdateIssueRequest) String() string {
 func (*UpdateIssueRequest) ProtoMessage() {}
 
 func (x *UpdateIssueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[52]
+	mi := &file_jira_v1_jira_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3561,7 +3823,7 @@ func (x *UpdateIssueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateIssueRequest.ProtoReflect.Descriptor instead.
 func (*UpdateIssueRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{52}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *UpdateIssueRequest) GetId() string {
@@ -3678,7 +3940,7 @@ type UpdateIssueResponse struct {
 
 func (x *UpdateIssueResponse) Reset() {
 	*x = UpdateIssueResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[53]
+	mi := &file_jira_v1_jira_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3690,7 +3952,7 @@ func (x *UpdateIssueResponse) String() string {
 func (*UpdateIssueResponse) ProtoMessage() {}
 
 func (x *UpdateIssueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[53]
+	mi := &file_jira_v1_jira_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3703,7 +3965,7 @@ func (x *UpdateIssueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateIssueResponse.ProtoReflect.Descriptor instead.
 func (*UpdateIssueResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{53}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *UpdateIssueResponse) GetIssue() *Issue {
@@ -3722,7 +3984,7 @@ type DeleteIssueRequest struct {
 
 func (x *DeleteIssueRequest) Reset() {
 	*x = DeleteIssueRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[54]
+	mi := &file_jira_v1_jira_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3734,7 +3996,7 @@ func (x *DeleteIssueRequest) String() string {
 func (*DeleteIssueRequest) ProtoMessage() {}
 
 func (x *DeleteIssueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[54]
+	mi := &file_jira_v1_jira_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3747,7 +4009,7 @@ func (x *DeleteIssueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteIssueRequest.ProtoReflect.Descriptor instead.
 func (*DeleteIssueRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{54}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *DeleteIssueRequest) GetId() string {
@@ -3765,7 +4027,7 @@ type DeleteIssueResponse struct {
 
 func (x *DeleteIssueResponse) Reset() {
 	*x = DeleteIssueResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[55]
+	mi := &file_jira_v1_jira_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3777,7 +4039,7 @@ func (x *DeleteIssueResponse) String() string {
 func (*DeleteIssueResponse) ProtoMessage() {}
 
 func (x *DeleteIssueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[55]
+	mi := &file_jira_v1_jira_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3790,7 +4052,7 @@ func (x *DeleteIssueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteIssueResponse.ProtoReflect.Descriptor instead.
 func (*DeleteIssueResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{55}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{59}
 }
 
 type MoveIssueRequest struct {
@@ -3806,7 +4068,7 @@ type MoveIssueRequest struct {
 
 func (x *MoveIssueRequest) Reset() {
 	*x = MoveIssueRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[56]
+	mi := &file_jira_v1_jira_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3818,7 +4080,7 @@ func (x *MoveIssueRequest) String() string {
 func (*MoveIssueRequest) ProtoMessage() {}
 
 func (x *MoveIssueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[56]
+	mi := &file_jira_v1_jira_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3831,7 +4093,7 @@ func (x *MoveIssueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveIssueRequest.ProtoReflect.Descriptor instead.
 func (*MoveIssueRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{56}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *MoveIssueRequest) GetId() string {
@@ -3881,7 +4143,7 @@ type MoveIssueResponse struct {
 
 func (x *MoveIssueResponse) Reset() {
 	*x = MoveIssueResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[57]
+	mi := &file_jira_v1_jira_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3893,7 +4155,7 @@ func (x *MoveIssueResponse) String() string {
 func (*MoveIssueResponse) ProtoMessage() {}
 
 func (x *MoveIssueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[57]
+	mi := &file_jira_v1_jira_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3906,7 +4168,7 @@ func (x *MoveIssueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveIssueResponse.ProtoReflect.Descriptor instead.
 func (*MoveIssueResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{57}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *MoveIssueResponse) GetIssue() *Issue {
@@ -3933,7 +4195,7 @@ type AddCommentRequest struct {
 
 func (x *AddCommentRequest) Reset() {
 	*x = AddCommentRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[58]
+	mi := &file_jira_v1_jira_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3945,7 +4207,7 @@ func (x *AddCommentRequest) String() string {
 func (*AddCommentRequest) ProtoMessage() {}
 
 func (x *AddCommentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[58]
+	mi := &file_jira_v1_jira_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3958,7 +4220,7 @@ func (x *AddCommentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddCommentRequest.ProtoReflect.Descriptor instead.
 func (*AddCommentRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{58}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *AddCommentRequest) GetIssueId() string {
@@ -3984,7 +4246,7 @@ type AddCommentResponse struct {
 
 func (x *AddCommentResponse) Reset() {
 	*x = AddCommentResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[59]
+	mi := &file_jira_v1_jira_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3996,7 +4258,7 @@ func (x *AddCommentResponse) String() string {
 func (*AddCommentResponse) ProtoMessage() {}
 
 func (x *AddCommentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[59]
+	mi := &file_jira_v1_jira_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4009,7 +4271,7 @@ func (x *AddCommentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddCommentResponse.ProtoReflect.Descriptor instead.
 func (*AddCommentResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{59}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *AddCommentResponse) GetComment() *Comment {
@@ -4028,7 +4290,7 @@ type DeleteCommentRequest struct {
 
 func (x *DeleteCommentRequest) Reset() {
 	*x = DeleteCommentRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[60]
+	mi := &file_jira_v1_jira_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4040,7 +4302,7 @@ func (x *DeleteCommentRequest) String() string {
 func (*DeleteCommentRequest) ProtoMessage() {}
 
 func (x *DeleteCommentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[60]
+	mi := &file_jira_v1_jira_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4053,7 +4315,7 @@ func (x *DeleteCommentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteCommentRequest.ProtoReflect.Descriptor instead.
 func (*DeleteCommentRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{60}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *DeleteCommentRequest) GetId() string {
@@ -4071,7 +4333,7 @@ type DeleteCommentResponse struct {
 
 func (x *DeleteCommentResponse) Reset() {
 	*x = DeleteCommentResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[61]
+	mi := &file_jira_v1_jira_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4083,7 +4345,7 @@ func (x *DeleteCommentResponse) String() string {
 func (*DeleteCommentResponse) ProtoMessage() {}
 
 func (x *DeleteCommentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[61]
+	mi := &file_jira_v1_jira_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4096,7 +4358,7 @@ func (x *DeleteCommentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteCommentResponse.ProtoReflect.Descriptor instead.
 func (*DeleteCommentResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{61}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{65}
 }
 
 type CreateIssueLinkRequest struct {
@@ -4110,7 +4372,7 @@ type CreateIssueLinkRequest struct {
 
 func (x *CreateIssueLinkRequest) Reset() {
 	*x = CreateIssueLinkRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[62]
+	mi := &file_jira_v1_jira_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4122,7 +4384,7 @@ func (x *CreateIssueLinkRequest) String() string {
 func (*CreateIssueLinkRequest) ProtoMessage() {}
 
 func (x *CreateIssueLinkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[62]
+	mi := &file_jira_v1_jira_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4135,7 +4397,7 @@ func (x *CreateIssueLinkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateIssueLinkRequest.ProtoReflect.Descriptor instead.
 func (*CreateIssueLinkRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{62}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *CreateIssueLinkRequest) GetSourceIssueId() string {
@@ -4168,7 +4430,7 @@ type CreateIssueLinkResponse struct {
 
 func (x *CreateIssueLinkResponse) Reset() {
 	*x = CreateIssueLinkResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[63]
+	mi := &file_jira_v1_jira_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4180,7 +4442,7 @@ func (x *CreateIssueLinkResponse) String() string {
 func (*CreateIssueLinkResponse) ProtoMessage() {}
 
 func (x *CreateIssueLinkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[63]
+	mi := &file_jira_v1_jira_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4193,7 +4455,7 @@ func (x *CreateIssueLinkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateIssueLinkResponse.ProtoReflect.Descriptor instead.
 func (*CreateIssueLinkResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{63}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *CreateIssueLinkResponse) GetLink() *IssueLink {
@@ -4212,7 +4474,7 @@ type DeleteIssueLinkRequest struct {
 
 func (x *DeleteIssueLinkRequest) Reset() {
 	*x = DeleteIssueLinkRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[64]
+	mi := &file_jira_v1_jira_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4224,7 +4486,7 @@ func (x *DeleteIssueLinkRequest) String() string {
 func (*DeleteIssueLinkRequest) ProtoMessage() {}
 
 func (x *DeleteIssueLinkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[64]
+	mi := &file_jira_v1_jira_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4237,7 +4499,7 @@ func (x *DeleteIssueLinkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteIssueLinkRequest.ProtoReflect.Descriptor instead.
 func (*DeleteIssueLinkRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{64}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *DeleteIssueLinkRequest) GetId() string {
@@ -4255,7 +4517,7 @@ type DeleteIssueLinkResponse struct {
 
 func (x *DeleteIssueLinkResponse) Reset() {
 	*x = DeleteIssueLinkResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[65]
+	mi := &file_jira_v1_jira_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4267,7 +4529,7 @@ func (x *DeleteIssueLinkResponse) String() string {
 func (*DeleteIssueLinkResponse) ProtoMessage() {}
 
 func (x *DeleteIssueLinkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[65]
+	mi := &file_jira_v1_jira_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4280,7 +4542,7 @@ func (x *DeleteIssueLinkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteIssueLinkResponse.ProtoReflect.Descriptor instead.
 func (*DeleteIssueLinkResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{65}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{69}
 }
 
 type ListSprintsRequest struct {
@@ -4292,7 +4554,7 @@ type ListSprintsRequest struct {
 
 func (x *ListSprintsRequest) Reset() {
 	*x = ListSprintsRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[66]
+	mi := &file_jira_v1_jira_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4304,7 +4566,7 @@ func (x *ListSprintsRequest) String() string {
 func (*ListSprintsRequest) ProtoMessage() {}
 
 func (x *ListSprintsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[66]
+	mi := &file_jira_v1_jira_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4317,7 +4579,7 @@ func (x *ListSprintsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSprintsRequest.ProtoReflect.Descriptor instead.
 func (*ListSprintsRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{66}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ListSprintsRequest) GetProjectId() string {
@@ -4336,7 +4598,7 @@ type ListSprintsResponse struct {
 
 func (x *ListSprintsResponse) Reset() {
 	*x = ListSprintsResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[67]
+	mi := &file_jira_v1_jira_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4348,7 +4610,7 @@ func (x *ListSprintsResponse) String() string {
 func (*ListSprintsResponse) ProtoMessage() {}
 
 func (x *ListSprintsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[67]
+	mi := &file_jira_v1_jira_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4361,7 +4623,7 @@ func (x *ListSprintsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSprintsResponse.ProtoReflect.Descriptor instead.
 func (*ListSprintsResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{67}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ListSprintsResponse) GetSprints() []*Sprint {
@@ -4384,7 +4646,7 @@ type CreateSprintRequest struct {
 
 func (x *CreateSprintRequest) Reset() {
 	*x = CreateSprintRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[68]
+	mi := &file_jira_v1_jira_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4396,7 +4658,7 @@ func (x *CreateSprintRequest) String() string {
 func (*CreateSprintRequest) ProtoMessage() {}
 
 func (x *CreateSprintRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[68]
+	mi := &file_jira_v1_jira_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4409,7 +4671,7 @@ func (x *CreateSprintRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSprintRequest.ProtoReflect.Descriptor instead.
 func (*CreateSprintRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{68}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *CreateSprintRequest) GetProjectId() string {
@@ -4456,7 +4718,7 @@ type CreateSprintResponse struct {
 
 func (x *CreateSprintResponse) Reset() {
 	*x = CreateSprintResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[69]
+	mi := &file_jira_v1_jira_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4468,7 +4730,7 @@ func (x *CreateSprintResponse) String() string {
 func (*CreateSprintResponse) ProtoMessage() {}
 
 func (x *CreateSprintResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[69]
+	mi := &file_jira_v1_jira_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4481,7 +4743,7 @@ func (x *CreateSprintResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSprintResponse.ProtoReflect.Descriptor instead.
 func (*CreateSprintResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{69}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *CreateSprintResponse) GetSprint() *Sprint {
@@ -4504,7 +4766,7 @@ type UpdateSprintRequest struct {
 
 func (x *UpdateSprintRequest) Reset() {
 	*x = UpdateSprintRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[70]
+	mi := &file_jira_v1_jira_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4516,7 +4778,7 @@ func (x *UpdateSprintRequest) String() string {
 func (*UpdateSprintRequest) ProtoMessage() {}
 
 func (x *UpdateSprintRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[70]
+	mi := &file_jira_v1_jira_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4529,7 +4791,7 @@ func (x *UpdateSprintRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSprintRequest.ProtoReflect.Descriptor instead.
 func (*UpdateSprintRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{70}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *UpdateSprintRequest) GetId() string {
@@ -4576,7 +4838,7 @@ type UpdateSprintResponse struct {
 
 func (x *UpdateSprintResponse) Reset() {
 	*x = UpdateSprintResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[71]
+	mi := &file_jira_v1_jira_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4588,7 +4850,7 @@ func (x *UpdateSprintResponse) String() string {
 func (*UpdateSprintResponse) ProtoMessage() {}
 
 func (x *UpdateSprintResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[71]
+	mi := &file_jira_v1_jira_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4601,7 +4863,7 @@ func (x *UpdateSprintResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSprintResponse.ProtoReflect.Descriptor instead.
 func (*UpdateSprintResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{71}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *UpdateSprintResponse) GetSprint() *Sprint {
@@ -4623,7 +4885,7 @@ type StartSprintRequest struct {
 
 func (x *StartSprintRequest) Reset() {
 	*x = StartSprintRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[72]
+	mi := &file_jira_v1_jira_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4635,7 +4897,7 @@ func (x *StartSprintRequest) String() string {
 func (*StartSprintRequest) ProtoMessage() {}
 
 func (x *StartSprintRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[72]
+	mi := &file_jira_v1_jira_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4648,7 +4910,7 @@ func (x *StartSprintRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartSprintRequest.ProtoReflect.Descriptor instead.
 func (*StartSprintRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{72}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *StartSprintRequest) GetId() string {
@@ -4688,7 +4950,7 @@ type StartSprintResponse struct {
 
 func (x *StartSprintResponse) Reset() {
 	*x = StartSprintResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[73]
+	mi := &file_jira_v1_jira_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4700,7 +4962,7 @@ func (x *StartSprintResponse) String() string {
 func (*StartSprintResponse) ProtoMessage() {}
 
 func (x *StartSprintResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[73]
+	mi := &file_jira_v1_jira_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4713,7 +4975,7 @@ func (x *StartSprintResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartSprintResponse.ProtoReflect.Descriptor instead.
 func (*StartSprintResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{73}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *StartSprintResponse) GetSprint() *Sprint {
@@ -4734,7 +4996,7 @@ type CompleteSprintRequest struct {
 
 func (x *CompleteSprintRequest) Reset() {
 	*x = CompleteSprintRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[74]
+	mi := &file_jira_v1_jira_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4746,7 +5008,7 @@ func (x *CompleteSprintRequest) String() string {
 func (*CompleteSprintRequest) ProtoMessage() {}
 
 func (x *CompleteSprintRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[74]
+	mi := &file_jira_v1_jira_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4759,7 +5021,7 @@ func (x *CompleteSprintRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteSprintRequest.ProtoReflect.Descriptor instead.
 func (*CompleteSprintRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{74}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *CompleteSprintRequest) GetId() string {
@@ -4786,7 +5048,7 @@ type CompleteSprintResponse struct {
 
 func (x *CompleteSprintResponse) Reset() {
 	*x = CompleteSprintResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[75]
+	mi := &file_jira_v1_jira_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4798,7 +5060,7 @@ func (x *CompleteSprintResponse) String() string {
 func (*CompleteSprintResponse) ProtoMessage() {}
 
 func (x *CompleteSprintResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[75]
+	mi := &file_jira_v1_jira_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4811,7 +5073,7 @@ func (x *CompleteSprintResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteSprintResponse.ProtoReflect.Descriptor instead.
 func (*CompleteSprintResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{75}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *CompleteSprintResponse) GetSprint() *Sprint {
@@ -4837,7 +5099,7 @@ type DeleteSprintRequest struct {
 
 func (x *DeleteSprintRequest) Reset() {
 	*x = DeleteSprintRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[76]
+	mi := &file_jira_v1_jira_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4849,7 +5111,7 @@ func (x *DeleteSprintRequest) String() string {
 func (*DeleteSprintRequest) ProtoMessage() {}
 
 func (x *DeleteSprintRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[76]
+	mi := &file_jira_v1_jira_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4862,7 +5124,7 @@ func (x *DeleteSprintRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSprintRequest.ProtoReflect.Descriptor instead.
 func (*DeleteSprintRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{76}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *DeleteSprintRequest) GetId() string {
@@ -4880,7 +5142,7 @@ type DeleteSprintResponse struct {
 
 func (x *DeleteSprintResponse) Reset() {
 	*x = DeleteSprintResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[77]
+	mi := &file_jira_v1_jira_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4892,7 +5154,7 @@ func (x *DeleteSprintResponse) String() string {
 func (*DeleteSprintResponse) ProtoMessage() {}
 
 func (x *DeleteSprintResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[77]
+	mi := &file_jira_v1_jira_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4905,7 +5167,7 @@ func (x *DeleteSprintResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSprintResponse.ProtoReflect.Descriptor instead.
 func (*DeleteSprintResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{77}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{81}
 }
 
 type GetBurndownReportRequest struct {
@@ -4917,7 +5179,7 @@ type GetBurndownReportRequest struct {
 
 func (x *GetBurndownReportRequest) Reset() {
 	*x = GetBurndownReportRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[78]
+	mi := &file_jira_v1_jira_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4929,7 +5191,7 @@ func (x *GetBurndownReportRequest) String() string {
 func (*GetBurndownReportRequest) ProtoMessage() {}
 
 func (x *GetBurndownReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[78]
+	mi := &file_jira_v1_jira_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4942,7 +5204,7 @@ func (x *GetBurndownReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBurndownReportRequest.ProtoReflect.Descriptor instead.
 func (*GetBurndownReportRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{78}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *GetBurndownReportRequest) GetSprintId() string {
@@ -4963,7 +5225,7 @@ type BurndownPoint struct {
 
 func (x *BurndownPoint) Reset() {
 	*x = BurndownPoint{}
-	mi := &file_jira_v1_jira_proto_msgTypes[79]
+	mi := &file_jira_v1_jira_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4975,7 +5237,7 @@ func (x *BurndownPoint) String() string {
 func (*BurndownPoint) ProtoMessage() {}
 
 func (x *BurndownPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[79]
+	mi := &file_jira_v1_jira_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4988,7 +5250,7 @@ func (x *BurndownPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BurndownPoint.ProtoReflect.Descriptor instead.
 func (*BurndownPoint) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{79}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *BurndownPoint) GetDate() string {
@@ -5023,7 +5285,7 @@ type GetBurndownReportResponse struct {
 
 func (x *GetBurndownReportResponse) Reset() {
 	*x = GetBurndownReportResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[80]
+	mi := &file_jira_v1_jira_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5035,7 +5297,7 @@ func (x *GetBurndownReportResponse) String() string {
 func (*GetBurndownReportResponse) ProtoMessage() {}
 
 func (x *GetBurndownReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[80]
+	mi := &file_jira_v1_jira_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5048,7 +5310,7 @@ func (x *GetBurndownReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBurndownReportResponse.ProtoReflect.Descriptor instead.
 func (*GetBurndownReportResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{80}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *GetBurndownReportResponse) GetSprint() *Sprint {
@@ -5081,7 +5343,7 @@ type GetVelocityReportRequest struct {
 
 func (x *GetVelocityReportRequest) Reset() {
 	*x = GetVelocityReportRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[81]
+	mi := &file_jira_v1_jira_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5093,7 +5355,7 @@ func (x *GetVelocityReportRequest) String() string {
 func (*GetVelocityReportRequest) ProtoMessage() {}
 
 func (x *GetVelocityReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[81]
+	mi := &file_jira_v1_jira_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5106,7 +5368,7 @@ func (x *GetVelocityReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVelocityReportRequest.ProtoReflect.Descriptor instead.
 func (*GetVelocityReportRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{81}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *GetVelocityReportRequest) GetProjectId() string {
@@ -5129,7 +5391,7 @@ type VelocityBar struct {
 
 func (x *VelocityBar) Reset() {
 	*x = VelocityBar{}
-	mi := &file_jira_v1_jira_proto_msgTypes[82]
+	mi := &file_jira_v1_jira_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5141,7 +5403,7 @@ func (x *VelocityBar) String() string {
 func (*VelocityBar) ProtoMessage() {}
 
 func (x *VelocityBar) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[82]
+	mi := &file_jira_v1_jira_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5154,7 +5416,7 @@ func (x *VelocityBar) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VelocityBar.ProtoReflect.Descriptor instead.
 func (*VelocityBar) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{82}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *VelocityBar) GetSprintId() string {
@@ -5201,7 +5463,7 @@ type GetVelocityReportResponse struct {
 
 func (x *GetVelocityReportResponse) Reset() {
 	*x = GetVelocityReportResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[83]
+	mi := &file_jira_v1_jira_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5213,7 +5475,7 @@ func (x *GetVelocityReportResponse) String() string {
 func (*GetVelocityReportResponse) ProtoMessage() {}
 
 func (x *GetVelocityReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[83]
+	mi := &file_jira_v1_jira_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5226,7 +5488,7 @@ func (x *GetVelocityReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVelocityReportResponse.ProtoReflect.Descriptor instead.
 func (*GetVelocityReportResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{83}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *GetVelocityReportResponse) GetBars() []*VelocityBar {
@@ -5245,7 +5507,7 @@ type GetEpicRoadmapRequest struct {
 
 func (x *GetEpicRoadmapRequest) Reset() {
 	*x = GetEpicRoadmapRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[84]
+	mi := &file_jira_v1_jira_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5257,7 +5519,7 @@ func (x *GetEpicRoadmapRequest) String() string {
 func (*GetEpicRoadmapRequest) ProtoMessage() {}
 
 func (x *GetEpicRoadmapRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[84]
+	mi := &file_jira_v1_jira_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5270,7 +5532,7 @@ func (x *GetEpicRoadmapRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEpicRoadmapRequest.ProtoReflect.Descriptor instead.
 func (*GetEpicRoadmapRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{84}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *GetEpicRoadmapRequest) GetProjectId() string {
@@ -5294,7 +5556,7 @@ type EpicRoadmapItem struct {
 
 func (x *EpicRoadmapItem) Reset() {
 	*x = EpicRoadmapItem{}
-	mi := &file_jira_v1_jira_proto_msgTypes[85]
+	mi := &file_jira_v1_jira_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5306,7 +5568,7 @@ func (x *EpicRoadmapItem) String() string {
 func (*EpicRoadmapItem) ProtoMessage() {}
 
 func (x *EpicRoadmapItem) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[85]
+	mi := &file_jira_v1_jira_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5319,7 +5581,7 @@ func (x *EpicRoadmapItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EpicRoadmapItem.ProtoReflect.Descriptor instead.
 func (*EpicRoadmapItem) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{85}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *EpicRoadmapItem) GetEpic() *Issue {
@@ -5373,7 +5635,7 @@ type GetEpicRoadmapResponse struct {
 
 func (x *GetEpicRoadmapResponse) Reset() {
 	*x = GetEpicRoadmapResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[86]
+	mi := &file_jira_v1_jira_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5385,7 +5647,7 @@ func (x *GetEpicRoadmapResponse) String() string {
 func (*GetEpicRoadmapResponse) ProtoMessage() {}
 
 func (x *GetEpicRoadmapResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[86]
+	mi := &file_jira_v1_jira_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5398,7 +5660,7 @@ func (x *GetEpicRoadmapResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEpicRoadmapResponse.ProtoReflect.Descriptor instead.
 func (*GetEpicRoadmapResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{86}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *GetEpicRoadmapResponse) GetEpics() []*EpicRoadmapItem {
@@ -5417,7 +5679,7 @@ type ListRetroItemsRequest struct {
 
 func (x *ListRetroItemsRequest) Reset() {
 	*x = ListRetroItemsRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[87]
+	mi := &file_jira_v1_jira_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5429,7 +5691,7 @@ func (x *ListRetroItemsRequest) String() string {
 func (*ListRetroItemsRequest) ProtoMessage() {}
 
 func (x *ListRetroItemsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[87]
+	mi := &file_jira_v1_jira_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5442,7 +5704,7 @@ func (x *ListRetroItemsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRetroItemsRequest.ProtoReflect.Descriptor instead.
 func (*ListRetroItemsRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{87}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *ListRetroItemsRequest) GetSprintId() string {
@@ -5461,7 +5723,7 @@ type ListRetroItemsResponse struct {
 
 func (x *ListRetroItemsResponse) Reset() {
 	*x = ListRetroItemsResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[88]
+	mi := &file_jira_v1_jira_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5473,7 +5735,7 @@ func (x *ListRetroItemsResponse) String() string {
 func (*ListRetroItemsResponse) ProtoMessage() {}
 
 func (x *ListRetroItemsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[88]
+	mi := &file_jira_v1_jira_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5486,7 +5748,7 @@ func (x *ListRetroItemsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRetroItemsResponse.ProtoReflect.Descriptor instead.
 func (*ListRetroItemsResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{88}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *ListRetroItemsResponse) GetItems() []*RetroItem {
@@ -5507,7 +5769,7 @@ type CreateRetroItemRequest struct {
 
 func (x *CreateRetroItemRequest) Reset() {
 	*x = CreateRetroItemRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[89]
+	mi := &file_jira_v1_jira_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5519,7 +5781,7 @@ func (x *CreateRetroItemRequest) String() string {
 func (*CreateRetroItemRequest) ProtoMessage() {}
 
 func (x *CreateRetroItemRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[89]
+	mi := &file_jira_v1_jira_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5532,7 +5794,7 @@ func (x *CreateRetroItemRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRetroItemRequest.ProtoReflect.Descriptor instead.
 func (*CreateRetroItemRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{89}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *CreateRetroItemRequest) GetSprintId() string {
@@ -5565,7 +5827,7 @@ type CreateRetroItemResponse struct {
 
 func (x *CreateRetroItemResponse) Reset() {
 	*x = CreateRetroItemResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[90]
+	mi := &file_jira_v1_jira_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5577,7 +5839,7 @@ func (x *CreateRetroItemResponse) String() string {
 func (*CreateRetroItemResponse) ProtoMessage() {}
 
 func (x *CreateRetroItemResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[90]
+	mi := &file_jira_v1_jira_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5590,7 +5852,7 @@ func (x *CreateRetroItemResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRetroItemResponse.ProtoReflect.Descriptor instead.
 func (*CreateRetroItemResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{90}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *CreateRetroItemResponse) GetItem() *RetroItem {
@@ -5611,7 +5873,7 @@ type UpdateRetroItemRequest struct {
 
 func (x *UpdateRetroItemRequest) Reset() {
 	*x = UpdateRetroItemRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[91]
+	mi := &file_jira_v1_jira_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5623,7 +5885,7 @@ func (x *UpdateRetroItemRequest) String() string {
 func (*UpdateRetroItemRequest) ProtoMessage() {}
 
 func (x *UpdateRetroItemRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[91]
+	mi := &file_jira_v1_jira_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5636,7 +5898,7 @@ func (x *UpdateRetroItemRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateRetroItemRequest.ProtoReflect.Descriptor instead.
 func (*UpdateRetroItemRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{91}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *UpdateRetroItemRequest) GetId() string {
@@ -5669,7 +5931,7 @@ type UpdateRetroItemResponse struct {
 
 func (x *UpdateRetroItemResponse) Reset() {
 	*x = UpdateRetroItemResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[92]
+	mi := &file_jira_v1_jira_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5681,7 +5943,7 @@ func (x *UpdateRetroItemResponse) String() string {
 func (*UpdateRetroItemResponse) ProtoMessage() {}
 
 func (x *UpdateRetroItemResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[92]
+	mi := &file_jira_v1_jira_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5694,7 +5956,7 @@ func (x *UpdateRetroItemResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateRetroItemResponse.ProtoReflect.Descriptor instead.
 func (*UpdateRetroItemResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{92}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *UpdateRetroItemResponse) GetItem() *RetroItem {
@@ -5713,7 +5975,7 @@ type DeleteRetroItemRequest struct {
 
 func (x *DeleteRetroItemRequest) Reset() {
 	*x = DeleteRetroItemRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[93]
+	mi := &file_jira_v1_jira_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5725,7 +5987,7 @@ func (x *DeleteRetroItemRequest) String() string {
 func (*DeleteRetroItemRequest) ProtoMessage() {}
 
 func (x *DeleteRetroItemRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[93]
+	mi := &file_jira_v1_jira_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5738,7 +6000,7 @@ func (x *DeleteRetroItemRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRetroItemRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRetroItemRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{93}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *DeleteRetroItemRequest) GetId() string {
@@ -5756,7 +6018,7 @@ type DeleteRetroItemResponse struct {
 
 func (x *DeleteRetroItemResponse) Reset() {
 	*x = DeleteRetroItemResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[94]
+	mi := &file_jira_v1_jira_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5768,7 +6030,7 @@ func (x *DeleteRetroItemResponse) String() string {
 func (*DeleteRetroItemResponse) ProtoMessage() {}
 
 func (x *DeleteRetroItemResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[94]
+	mi := &file_jira_v1_jira_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5781,7 +6043,7 @@ func (x *DeleteRetroItemResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRetroItemResponse.ProtoReflect.Descriptor instead.
 func (*DeleteRetroItemResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{94}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{98}
 }
 
 type VoteRetroItemRequest struct {
@@ -5794,7 +6056,7 @@ type VoteRetroItemRequest struct {
 
 func (x *VoteRetroItemRequest) Reset() {
 	*x = VoteRetroItemRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[95]
+	mi := &file_jira_v1_jira_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5806,7 +6068,7 @@ func (x *VoteRetroItemRequest) String() string {
 func (*VoteRetroItemRequest) ProtoMessage() {}
 
 func (x *VoteRetroItemRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[95]
+	mi := &file_jira_v1_jira_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5819,7 +6081,7 @@ func (x *VoteRetroItemRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VoteRetroItemRequest.ProtoReflect.Descriptor instead.
 func (*VoteRetroItemRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{95}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *VoteRetroItemRequest) GetId() string {
@@ -5845,7 +6107,7 @@ type VoteRetroItemResponse struct {
 
 func (x *VoteRetroItemResponse) Reset() {
 	*x = VoteRetroItemResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[96]
+	mi := &file_jira_v1_jira_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5857,7 +6119,7 @@ func (x *VoteRetroItemResponse) String() string {
 func (*VoteRetroItemResponse) ProtoMessage() {}
 
 func (x *VoteRetroItemResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[96]
+	mi := &file_jira_v1_jira_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5870,7 +6132,7 @@ func (x *VoteRetroItemResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VoteRetroItemResponse.ProtoReflect.Descriptor instead.
 func (*VoteRetroItemResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{96}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *VoteRetroItemResponse) GetItem() *RetroItem {
@@ -5888,7 +6150,7 @@ type GetAiStatusRequest struct {
 
 func (x *GetAiStatusRequest) Reset() {
 	*x = GetAiStatusRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[97]
+	mi := &file_jira_v1_jira_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5900,7 +6162,7 @@ func (x *GetAiStatusRequest) String() string {
 func (*GetAiStatusRequest) ProtoMessage() {}
 
 func (x *GetAiStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[97]
+	mi := &file_jira_v1_jira_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5913,7 +6175,7 @@ func (x *GetAiStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAiStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetAiStatusRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{97}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{101}
 }
 
 type GetAiStatusResponse struct {
@@ -5927,7 +6189,7 @@ type GetAiStatusResponse struct {
 
 func (x *GetAiStatusResponse) Reset() {
 	*x = GetAiStatusResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[98]
+	mi := &file_jira_v1_jira_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5939,7 +6201,7 @@ func (x *GetAiStatusResponse) String() string {
 func (*GetAiStatusResponse) ProtoMessage() {}
 
 func (x *GetAiStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[98]
+	mi := &file_jira_v1_jira_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5952,7 +6214,7 @@ func (x *GetAiStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAiStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetAiStatusResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{98}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *GetAiStatusResponse) GetEnabled() bool {
@@ -5985,7 +6247,7 @@ type BreakdownStoryRequest struct {
 
 func (x *BreakdownStoryRequest) Reset() {
 	*x = BreakdownStoryRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[99]
+	mi := &file_jira_v1_jira_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5997,7 +6259,7 @@ func (x *BreakdownStoryRequest) String() string {
 func (*BreakdownStoryRequest) ProtoMessage() {}
 
 func (x *BreakdownStoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[99]
+	mi := &file_jira_v1_jira_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6010,7 +6272,7 @@ func (x *BreakdownStoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BreakdownStoryRequest.ProtoReflect.Descriptor instead.
 func (*BreakdownStoryRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{99}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *BreakdownStoryRequest) GetIssueId() string {
@@ -6030,7 +6292,7 @@ type SuggestedSubtask struct {
 
 func (x *SuggestedSubtask) Reset() {
 	*x = SuggestedSubtask{}
-	mi := &file_jira_v1_jira_proto_msgTypes[100]
+	mi := &file_jira_v1_jira_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6042,7 +6304,7 @@ func (x *SuggestedSubtask) String() string {
 func (*SuggestedSubtask) ProtoMessage() {}
 
 func (x *SuggestedSubtask) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[100]
+	mi := &file_jira_v1_jira_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6055,7 +6317,7 @@ func (x *SuggestedSubtask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuggestedSubtask.ProtoReflect.Descriptor instead.
 func (*SuggestedSubtask) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{100}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *SuggestedSubtask) GetTitle() string {
@@ -6081,7 +6343,7 @@ type BreakdownStoryResponse struct {
 
 func (x *BreakdownStoryResponse) Reset() {
 	*x = BreakdownStoryResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[101]
+	mi := &file_jira_v1_jira_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6093,7 +6355,7 @@ func (x *BreakdownStoryResponse) String() string {
 func (*BreakdownStoryResponse) ProtoMessage() {}
 
 func (x *BreakdownStoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[101]
+	mi := &file_jira_v1_jira_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6106,7 +6368,7 @@ func (x *BreakdownStoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BreakdownStoryResponse.ProtoReflect.Descriptor instead.
 func (*BreakdownStoryResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{101}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *BreakdownStoryResponse) GetSubtasks() []*SuggestedSubtask {
@@ -6125,7 +6387,7 @@ type EstimateStoryPointsRequest struct {
 
 func (x *EstimateStoryPointsRequest) Reset() {
 	*x = EstimateStoryPointsRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[102]
+	mi := &file_jira_v1_jira_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6137,7 +6399,7 @@ func (x *EstimateStoryPointsRequest) String() string {
 func (*EstimateStoryPointsRequest) ProtoMessage() {}
 
 func (x *EstimateStoryPointsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[102]
+	mi := &file_jira_v1_jira_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6150,7 +6412,7 @@ func (x *EstimateStoryPointsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EstimateStoryPointsRequest.ProtoReflect.Descriptor instead.
 func (*EstimateStoryPointsRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{102}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *EstimateStoryPointsRequest) GetIssueId() string {
@@ -6170,7 +6432,7 @@ type EstimateStoryPointsResponse struct {
 
 func (x *EstimateStoryPointsResponse) Reset() {
 	*x = EstimateStoryPointsResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[103]
+	mi := &file_jira_v1_jira_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6182,7 +6444,7 @@ func (x *EstimateStoryPointsResponse) String() string {
 func (*EstimateStoryPointsResponse) ProtoMessage() {}
 
 func (x *EstimateStoryPointsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[103]
+	mi := &file_jira_v1_jira_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6195,7 +6457,7 @@ func (x *EstimateStoryPointsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EstimateStoryPointsResponse.ProtoReflect.Descriptor instead.
 func (*EstimateStoryPointsResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{103}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *EstimateStoryPointsResponse) GetSuggestedPoints() int32 {
@@ -6221,7 +6483,7 @@ type SummarizeRetroRequest struct {
 
 func (x *SummarizeRetroRequest) Reset() {
 	*x = SummarizeRetroRequest{}
-	mi := &file_jira_v1_jira_proto_msgTypes[104]
+	mi := &file_jira_v1_jira_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6233,7 +6495,7 @@ func (x *SummarizeRetroRequest) String() string {
 func (*SummarizeRetroRequest) ProtoMessage() {}
 
 func (x *SummarizeRetroRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[104]
+	mi := &file_jira_v1_jira_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6246,7 +6508,7 @@ func (x *SummarizeRetroRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SummarizeRetroRequest.ProtoReflect.Descriptor instead.
 func (*SummarizeRetroRequest) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{104}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *SummarizeRetroRequest) GetSprintId() string {
@@ -6266,7 +6528,7 @@ type SummarizeRetroResponse struct {
 
 func (x *SummarizeRetroResponse) Reset() {
 	*x = SummarizeRetroResponse{}
-	mi := &file_jira_v1_jira_proto_msgTypes[105]
+	mi := &file_jira_v1_jira_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6278,7 +6540,7 @@ func (x *SummarizeRetroResponse) String() string {
 func (*SummarizeRetroResponse) ProtoMessage() {}
 
 func (x *SummarizeRetroResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jira_v1_jira_proto_msgTypes[105]
+	mi := &file_jira_v1_jira_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6291,7 +6553,7 @@ func (x *SummarizeRetroResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SummarizeRetroResponse.ProtoReflect.Descriptor instead.
 func (*SummarizeRetroResponse) Descriptor() ([]byte, []int) {
-	return file_jira_v1_jira_proto_rawDescGZIP(), []int{105}
+	return file_jira_v1_jira_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *SummarizeRetroResponse) GetSummary() string {
@@ -6516,7 +6778,7 @@ const file_jira_v1_jira_proto_rawDesc = "" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x14\n" +
 	"\x05query\x18\x02 \x01(\tR\x05query\">\n" +
 	"\x14SearchIssuesResponse\x12&\n" +
-	"\x06issues\x18\x01 \x03(\v2\x0e.jira.v1.IssueR\x06issues\"\xde\x02\n" +
+	"\x06issues\x18\x01 \x03(\v2\x0e.jira.v1.IssueR\x06issues\"\x84\x03\n" +
 	"\x11ListIssuesRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1b\n" +
@@ -6527,19 +6789,40 @@ const file_jira_v1_jira_proto_rawDesc = "" +
 	"\tstatus_id\x18\x06 \x01(\tR\bstatusId\x12\x16\n" +
 	"\x06search\x18\a \x01(\tR\x06search\x12!\n" +
 	"\fbacklog_only\x18\b \x01(\bR\vbacklogOnly\x12*\n" +
-	"\x11open_sprints_only\x18\t \x01(\bR\x0fopenSprintsOnly\x12\x14\n" +
-	"\x05limit\x18\n" +
-	" \x01(\x05R\x05limit\"<\n" +
+	"\x11open_sprints_only\x18\t \x01(\bR\x0fopenSprintsOnly\x12\x1b\n" +
+	"\tpage_size\x18\n" +
+	" \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\v \x01(\tR\tpageToken\"d\n" +
 	"\x12ListIssuesResponse\x12&\n" +
-	"\x06issues\x18\x01 \x03(\v2\x0e.jira.v1.IssueR\x06issues\"!\n" +
+	"\x06issues\x18\x01 \x03(\v2\x0e.jira.v1.IssueR\x06issues\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"!\n" +
 	"\x0fGetIssueRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\xed\x01\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\xcb\x02\n" +
 	"\x10GetIssueResponse\x12$\n" +
 	"\x05issue\x18\x01 \x01(\v2\x0e.jira.v1.IssueR\x05issue\x12*\n" +
 	"\bsubtasks\x18\x02 \x03(\v2\x0e.jira.v1.IssueR\bsubtasks\x12,\n" +
 	"\bcomments\x18\x03 \x03(\v2\x10.jira.v1.CommentR\bcomments\x12(\n" +
 	"\x05links\x18\x04 \x03(\v2\x12.jira.v1.IssueLinkR\x05links\x12/\n" +
-	"\ahistory\x18\x05 \x03(\v2\x15.jira.v1.IssueHistoryR\ahistory\"\xd2\x03\n" +
+	"\ahistory\x18\x05 \x03(\v2\x15.jira.v1.IssueHistoryR\ahistory\x12.\n" +
+	"\x13comments_page_token\x18\x06 \x01(\tR\x11commentsPageToken\x12,\n" +
+	"\x12history_page_token\x18\a \x01(\tR\x10historyPageToken\"l\n" +
+	"\x13ListCommentsRequest\x12\x19\n" +
+	"\bissue_id\x18\x01 \x01(\tR\aissueId\x12\x1b\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\"l\n" +
+	"\x14ListCommentsResponse\x12,\n" +
+	"\bcomments\x18\x01 \x03(\v2\x10.jira.v1.CommentR\bcomments\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"p\n" +
+	"\x17ListIssueHistoryRequest\x12\x19\n" +
+	"\bissue_id\x18\x01 \x01(\tR\aissueId\x12\x1b\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\"s\n" +
+	"\x18ListIssueHistoryResponse\x12/\n" +
+	"\ahistory\x18\x01 \x03(\v2\x15.jira.v1.IssueHistoryR\ahistory\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xd2\x03\n" +
 	"\x12CreateIssueRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12&\n" +
@@ -6808,7 +7091,7 @@ const file_jira_v1_jira_proto_rawDesc = "" +
 	"\n" +
 	"ListLabels\x12\x1a.jira.v1.ListLabelsRequest\x1a\x1b.jira.v1.ListLabelsResponse\x12H\n" +
 	"\vCreateLabel\x12\x1b.jira.v1.CreateLabelRequest\x1a\x1c.jira.v1.CreateLabelResponse\x12H\n" +
-	"\vDeleteLabel\x12\x1b.jira.v1.DeleteLabelRequest\x1a\x1c.jira.v1.DeleteLabelResponse2\xc8\x06\n" +
+	"\vDeleteLabel\x12\x1b.jira.v1.DeleteLabelRequest\x1a\x1c.jira.v1.DeleteLabelResponse2\xee\a\n" +
 	"\fIssueService\x12E\n" +
 	"\n" +
 	"ListIssues\x12\x1a.jira.v1.ListIssuesRequest\x1a\x1b.jira.v1.ListIssuesResponse\x12?\n" +
@@ -6822,7 +7105,9 @@ const file_jira_v1_jira_proto_rawDesc = "" +
 	"AddComment\x12\x1a.jira.v1.AddCommentRequest\x1a\x1b.jira.v1.AddCommentResponse\x12N\n" +
 	"\rDeleteComment\x12\x1d.jira.v1.DeleteCommentRequest\x1a\x1e.jira.v1.DeleteCommentResponse\x12T\n" +
 	"\x0fCreateIssueLink\x12\x1f.jira.v1.CreateIssueLinkRequest\x1a .jira.v1.CreateIssueLinkResponse\x12T\n" +
-	"\x0fDeleteIssueLink\x12\x1f.jira.v1.DeleteIssueLinkRequest\x1a .jira.v1.DeleteIssueLinkResponse2\xdd\x03\n" +
+	"\x0fDeleteIssueLink\x12\x1f.jira.v1.DeleteIssueLinkRequest\x1a .jira.v1.DeleteIssueLinkResponse\x12K\n" +
+	"\fListComments\x12\x1c.jira.v1.ListCommentsRequest\x1a\x1d.jira.v1.ListCommentsResponse\x12W\n" +
+	"\x10ListIssueHistory\x12 .jira.v1.ListIssueHistoryRequest\x1a!.jira.v1.ListIssueHistoryResponse2\xdd\x03\n" +
 	"\rSprintService\x12H\n" +
 	"\vListSprints\x12\x1b.jira.v1.ListSprintsRequest\x1a\x1c.jira.v1.ListSprintsResponse\x12K\n" +
 	"\fCreateSprint\x12\x1c.jira.v1.CreateSprintRequest\x1a\x1d.jira.v1.CreateSprintResponse\x12K\n" +
@@ -6859,7 +7144,7 @@ func file_jira_v1_jira_proto_rawDescGZIP() []byte {
 }
 
 var file_jira_v1_jira_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_jira_v1_jira_proto_msgTypes = make([]protoimpl.MessageInfo, 106)
+var file_jira_v1_jira_proto_msgTypes = make([]protoimpl.MessageInfo, 110)
 var file_jira_v1_jira_proto_goTypes = []any{
 	(StatusCategory)(0),                 // 0: jira.v1.StatusCategory
 	(IssueType)(0),                      // 1: jira.v1.IssueType
@@ -6917,62 +7202,66 @@ var file_jira_v1_jira_proto_goTypes = []any{
 	(*ListIssuesResponse)(nil),          // 53: jira.v1.ListIssuesResponse
 	(*GetIssueRequest)(nil),             // 54: jira.v1.GetIssueRequest
 	(*GetIssueResponse)(nil),            // 55: jira.v1.GetIssueResponse
-	(*CreateIssueRequest)(nil),          // 56: jira.v1.CreateIssueRequest
-	(*CreateIssueResponse)(nil),         // 57: jira.v1.CreateIssueResponse
-	(*UpdateIssueRequest)(nil),          // 58: jira.v1.UpdateIssueRequest
-	(*UpdateIssueResponse)(nil),         // 59: jira.v1.UpdateIssueResponse
-	(*DeleteIssueRequest)(nil),          // 60: jira.v1.DeleteIssueRequest
-	(*DeleteIssueResponse)(nil),         // 61: jira.v1.DeleteIssueResponse
-	(*MoveIssueRequest)(nil),            // 62: jira.v1.MoveIssueRequest
-	(*MoveIssueResponse)(nil),           // 63: jira.v1.MoveIssueResponse
-	(*AddCommentRequest)(nil),           // 64: jira.v1.AddCommentRequest
-	(*AddCommentResponse)(nil),          // 65: jira.v1.AddCommentResponse
-	(*DeleteCommentRequest)(nil),        // 66: jira.v1.DeleteCommentRequest
-	(*DeleteCommentResponse)(nil),       // 67: jira.v1.DeleteCommentResponse
-	(*CreateIssueLinkRequest)(nil),      // 68: jira.v1.CreateIssueLinkRequest
-	(*CreateIssueLinkResponse)(nil),     // 69: jira.v1.CreateIssueLinkResponse
-	(*DeleteIssueLinkRequest)(nil),      // 70: jira.v1.DeleteIssueLinkRequest
-	(*DeleteIssueLinkResponse)(nil),     // 71: jira.v1.DeleteIssueLinkResponse
-	(*ListSprintsRequest)(nil),          // 72: jira.v1.ListSprintsRequest
-	(*ListSprintsResponse)(nil),         // 73: jira.v1.ListSprintsResponse
-	(*CreateSprintRequest)(nil),         // 74: jira.v1.CreateSprintRequest
-	(*CreateSprintResponse)(nil),        // 75: jira.v1.CreateSprintResponse
-	(*UpdateSprintRequest)(nil),         // 76: jira.v1.UpdateSprintRequest
-	(*UpdateSprintResponse)(nil),        // 77: jira.v1.UpdateSprintResponse
-	(*StartSprintRequest)(nil),          // 78: jira.v1.StartSprintRequest
-	(*StartSprintResponse)(nil),         // 79: jira.v1.StartSprintResponse
-	(*CompleteSprintRequest)(nil),       // 80: jira.v1.CompleteSprintRequest
-	(*CompleteSprintResponse)(nil),      // 81: jira.v1.CompleteSprintResponse
-	(*DeleteSprintRequest)(nil),         // 82: jira.v1.DeleteSprintRequest
-	(*DeleteSprintResponse)(nil),        // 83: jira.v1.DeleteSprintResponse
-	(*GetBurndownReportRequest)(nil),    // 84: jira.v1.GetBurndownReportRequest
-	(*BurndownPoint)(nil),               // 85: jira.v1.BurndownPoint
-	(*GetBurndownReportResponse)(nil),   // 86: jira.v1.GetBurndownReportResponse
-	(*GetVelocityReportRequest)(nil),    // 87: jira.v1.GetVelocityReportRequest
-	(*VelocityBar)(nil),                 // 88: jira.v1.VelocityBar
-	(*GetVelocityReportResponse)(nil),   // 89: jira.v1.GetVelocityReportResponse
-	(*GetEpicRoadmapRequest)(nil),       // 90: jira.v1.GetEpicRoadmapRequest
-	(*EpicRoadmapItem)(nil),             // 91: jira.v1.EpicRoadmapItem
-	(*GetEpicRoadmapResponse)(nil),      // 92: jira.v1.GetEpicRoadmapResponse
-	(*ListRetroItemsRequest)(nil),       // 93: jira.v1.ListRetroItemsRequest
-	(*ListRetroItemsResponse)(nil),      // 94: jira.v1.ListRetroItemsResponse
-	(*CreateRetroItemRequest)(nil),      // 95: jira.v1.CreateRetroItemRequest
-	(*CreateRetroItemResponse)(nil),     // 96: jira.v1.CreateRetroItemResponse
-	(*UpdateRetroItemRequest)(nil),      // 97: jira.v1.UpdateRetroItemRequest
-	(*UpdateRetroItemResponse)(nil),     // 98: jira.v1.UpdateRetroItemResponse
-	(*DeleteRetroItemRequest)(nil),      // 99: jira.v1.DeleteRetroItemRequest
-	(*DeleteRetroItemResponse)(nil),     // 100: jira.v1.DeleteRetroItemResponse
-	(*VoteRetroItemRequest)(nil),        // 101: jira.v1.VoteRetroItemRequest
-	(*VoteRetroItemResponse)(nil),       // 102: jira.v1.VoteRetroItemResponse
-	(*GetAiStatusRequest)(nil),          // 103: jira.v1.GetAiStatusRequest
-	(*GetAiStatusResponse)(nil),         // 104: jira.v1.GetAiStatusResponse
-	(*BreakdownStoryRequest)(nil),       // 105: jira.v1.BreakdownStoryRequest
-	(*SuggestedSubtask)(nil),            // 106: jira.v1.SuggestedSubtask
-	(*BreakdownStoryResponse)(nil),      // 107: jira.v1.BreakdownStoryResponse
-	(*EstimateStoryPointsRequest)(nil),  // 108: jira.v1.EstimateStoryPointsRequest
-	(*EstimateStoryPointsResponse)(nil), // 109: jira.v1.EstimateStoryPointsResponse
-	(*SummarizeRetroRequest)(nil),       // 110: jira.v1.SummarizeRetroRequest
-	(*SummarizeRetroResponse)(nil),      // 111: jira.v1.SummarizeRetroResponse
+	(*ListCommentsRequest)(nil),         // 56: jira.v1.ListCommentsRequest
+	(*ListCommentsResponse)(nil),        // 57: jira.v1.ListCommentsResponse
+	(*ListIssueHistoryRequest)(nil),     // 58: jira.v1.ListIssueHistoryRequest
+	(*ListIssueHistoryResponse)(nil),    // 59: jira.v1.ListIssueHistoryResponse
+	(*CreateIssueRequest)(nil),          // 60: jira.v1.CreateIssueRequest
+	(*CreateIssueResponse)(nil),         // 61: jira.v1.CreateIssueResponse
+	(*UpdateIssueRequest)(nil),          // 62: jira.v1.UpdateIssueRequest
+	(*UpdateIssueResponse)(nil),         // 63: jira.v1.UpdateIssueResponse
+	(*DeleteIssueRequest)(nil),          // 64: jira.v1.DeleteIssueRequest
+	(*DeleteIssueResponse)(nil),         // 65: jira.v1.DeleteIssueResponse
+	(*MoveIssueRequest)(nil),            // 66: jira.v1.MoveIssueRequest
+	(*MoveIssueResponse)(nil),           // 67: jira.v1.MoveIssueResponse
+	(*AddCommentRequest)(nil),           // 68: jira.v1.AddCommentRequest
+	(*AddCommentResponse)(nil),          // 69: jira.v1.AddCommentResponse
+	(*DeleteCommentRequest)(nil),        // 70: jira.v1.DeleteCommentRequest
+	(*DeleteCommentResponse)(nil),       // 71: jira.v1.DeleteCommentResponse
+	(*CreateIssueLinkRequest)(nil),      // 72: jira.v1.CreateIssueLinkRequest
+	(*CreateIssueLinkResponse)(nil),     // 73: jira.v1.CreateIssueLinkResponse
+	(*DeleteIssueLinkRequest)(nil),      // 74: jira.v1.DeleteIssueLinkRequest
+	(*DeleteIssueLinkResponse)(nil),     // 75: jira.v1.DeleteIssueLinkResponse
+	(*ListSprintsRequest)(nil),          // 76: jira.v1.ListSprintsRequest
+	(*ListSprintsResponse)(nil),         // 77: jira.v1.ListSprintsResponse
+	(*CreateSprintRequest)(nil),         // 78: jira.v1.CreateSprintRequest
+	(*CreateSprintResponse)(nil),        // 79: jira.v1.CreateSprintResponse
+	(*UpdateSprintRequest)(nil),         // 80: jira.v1.UpdateSprintRequest
+	(*UpdateSprintResponse)(nil),        // 81: jira.v1.UpdateSprintResponse
+	(*StartSprintRequest)(nil),          // 82: jira.v1.StartSprintRequest
+	(*StartSprintResponse)(nil),         // 83: jira.v1.StartSprintResponse
+	(*CompleteSprintRequest)(nil),       // 84: jira.v1.CompleteSprintRequest
+	(*CompleteSprintResponse)(nil),      // 85: jira.v1.CompleteSprintResponse
+	(*DeleteSprintRequest)(nil),         // 86: jira.v1.DeleteSprintRequest
+	(*DeleteSprintResponse)(nil),        // 87: jira.v1.DeleteSprintResponse
+	(*GetBurndownReportRequest)(nil),    // 88: jira.v1.GetBurndownReportRequest
+	(*BurndownPoint)(nil),               // 89: jira.v1.BurndownPoint
+	(*GetBurndownReportResponse)(nil),   // 90: jira.v1.GetBurndownReportResponse
+	(*GetVelocityReportRequest)(nil),    // 91: jira.v1.GetVelocityReportRequest
+	(*VelocityBar)(nil),                 // 92: jira.v1.VelocityBar
+	(*GetVelocityReportResponse)(nil),   // 93: jira.v1.GetVelocityReportResponse
+	(*GetEpicRoadmapRequest)(nil),       // 94: jira.v1.GetEpicRoadmapRequest
+	(*EpicRoadmapItem)(nil),             // 95: jira.v1.EpicRoadmapItem
+	(*GetEpicRoadmapResponse)(nil),      // 96: jira.v1.GetEpicRoadmapResponse
+	(*ListRetroItemsRequest)(nil),       // 97: jira.v1.ListRetroItemsRequest
+	(*ListRetroItemsResponse)(nil),      // 98: jira.v1.ListRetroItemsResponse
+	(*CreateRetroItemRequest)(nil),      // 99: jira.v1.CreateRetroItemRequest
+	(*CreateRetroItemResponse)(nil),     // 100: jira.v1.CreateRetroItemResponse
+	(*UpdateRetroItemRequest)(nil),      // 101: jira.v1.UpdateRetroItemRequest
+	(*UpdateRetroItemResponse)(nil),     // 102: jira.v1.UpdateRetroItemResponse
+	(*DeleteRetroItemRequest)(nil),      // 103: jira.v1.DeleteRetroItemRequest
+	(*DeleteRetroItemResponse)(nil),     // 104: jira.v1.DeleteRetroItemResponse
+	(*VoteRetroItemRequest)(nil),        // 105: jira.v1.VoteRetroItemRequest
+	(*VoteRetroItemResponse)(nil),       // 106: jira.v1.VoteRetroItemResponse
+	(*GetAiStatusRequest)(nil),          // 107: jira.v1.GetAiStatusRequest
+	(*GetAiStatusResponse)(nil),         // 108: jira.v1.GetAiStatusResponse
+	(*BreakdownStoryRequest)(nil),       // 109: jira.v1.BreakdownStoryRequest
+	(*SuggestedSubtask)(nil),            // 110: jira.v1.SuggestedSubtask
+	(*BreakdownStoryResponse)(nil),      // 111: jira.v1.BreakdownStoryResponse
+	(*EstimateStoryPointsRequest)(nil),  // 112: jira.v1.EstimateStoryPointsRequest
+	(*EstimateStoryPointsResponse)(nil), // 113: jira.v1.EstimateStoryPointsResponse
+	(*SummarizeRetroRequest)(nil),       // 114: jira.v1.SummarizeRetroRequest
+	(*SummarizeRetroResponse)(nil),      // 115: jira.v1.SummarizeRetroResponse
 }
 var file_jira_v1_jira_proto_depIdxs = []int32{
 	0,   // 0: jira.v1.WorkflowStatus.category:type_name -> jira.v1.StatusCategory
@@ -7006,132 +7295,138 @@ var file_jira_v1_jira_proto_depIdxs = []int32{
 	12,  // 28: jira.v1.GetIssueResponse.comments:type_name -> jira.v1.Comment
 	13,  // 29: jira.v1.GetIssueResponse.links:type_name -> jira.v1.IssueLink
 	14,  // 30: jira.v1.GetIssueResponse.history:type_name -> jira.v1.IssueHistory
-	1,   // 31: jira.v1.CreateIssueRequest.type:type_name -> jira.v1.IssueType
-	2,   // 32: jira.v1.CreateIssueRequest.priority:type_name -> jira.v1.IssuePriority
-	11,  // 33: jira.v1.CreateIssueResponse.issue:type_name -> jira.v1.Issue
-	1,   // 34: jira.v1.UpdateIssueRequest.type:type_name -> jira.v1.IssueType
-	2,   // 35: jira.v1.UpdateIssueRequest.priority:type_name -> jira.v1.IssuePriority
-	11,  // 36: jira.v1.UpdateIssueResponse.issue:type_name -> jira.v1.Issue
-	11,  // 37: jira.v1.MoveIssueResponse.issue:type_name -> jira.v1.Issue
-	12,  // 38: jira.v1.AddCommentResponse.comment:type_name -> jira.v1.Comment
-	4,   // 39: jira.v1.CreateIssueLinkRequest.link_type:type_name -> jira.v1.LinkType
-	13,  // 40: jira.v1.CreateIssueLinkResponse.link:type_name -> jira.v1.IssueLink
-	10,  // 41: jira.v1.ListSprintsResponse.sprints:type_name -> jira.v1.Sprint
-	10,  // 42: jira.v1.CreateSprintResponse.sprint:type_name -> jira.v1.Sprint
-	10,  // 43: jira.v1.UpdateSprintResponse.sprint:type_name -> jira.v1.Sprint
-	10,  // 44: jira.v1.StartSprintResponse.sprint:type_name -> jira.v1.Sprint
-	10,  // 45: jira.v1.CompleteSprintResponse.sprint:type_name -> jira.v1.Sprint
-	10,  // 46: jira.v1.GetBurndownReportResponse.sprint:type_name -> jira.v1.Sprint
-	85,  // 47: jira.v1.GetBurndownReportResponse.points:type_name -> jira.v1.BurndownPoint
-	3,   // 48: jira.v1.VelocityBar.status:type_name -> jira.v1.SprintStatus
-	88,  // 49: jira.v1.GetVelocityReportResponse.bars:type_name -> jira.v1.VelocityBar
-	11,  // 50: jira.v1.EpicRoadmapItem.epic:type_name -> jira.v1.Issue
-	11,  // 51: jira.v1.EpicRoadmapItem.children:type_name -> jira.v1.Issue
-	91,  // 52: jira.v1.GetEpicRoadmapResponse.epics:type_name -> jira.v1.EpicRoadmapItem
-	15,  // 53: jira.v1.ListRetroItemsResponse.items:type_name -> jira.v1.RetroItem
-	5,   // 54: jira.v1.CreateRetroItemRequest.category:type_name -> jira.v1.RetroCategory
-	15,  // 55: jira.v1.CreateRetroItemResponse.item:type_name -> jira.v1.RetroItem
-	5,   // 56: jira.v1.UpdateRetroItemRequest.category:type_name -> jira.v1.RetroCategory
-	15,  // 57: jira.v1.UpdateRetroItemResponse.item:type_name -> jira.v1.RetroItem
-	15,  // 58: jira.v1.VoteRetroItemResponse.item:type_name -> jira.v1.RetroItem
-	106, // 59: jira.v1.BreakdownStoryResponse.subtasks:type_name -> jira.v1.SuggestedSubtask
-	16,  // 60: jira.v1.AuthService.Logout:input_type -> jira.v1.LogoutRequest
-	18,  // 61: jira.v1.AuthService.GetMe:input_type -> jira.v1.GetMeRequest
-	20,  // 62: jira.v1.AuthService.GetAuthConfig:input_type -> jira.v1.GetAuthConfigRequest
-	22,  // 63: jira.v1.AuthService.ListUsers:input_type -> jira.v1.ListUsersRequest
-	24,  // 64: jira.v1.ProjectService.ListProjects:input_type -> jira.v1.ListProjectsRequest
-	26,  // 65: jira.v1.ProjectService.GetProject:input_type -> jira.v1.GetProjectRequest
-	28,  // 66: jira.v1.ProjectService.CreateProject:input_type -> jira.v1.CreateProjectRequest
-	30,  // 67: jira.v1.ProjectService.UpdateProject:input_type -> jira.v1.UpdateProjectRequest
-	32,  // 68: jira.v1.ProjectService.DeleteProject:input_type -> jira.v1.DeleteProjectRequest
-	34,  // 69: jira.v1.ProjectService.ListStatuses:input_type -> jira.v1.ListStatusesRequest
-	36,  // 70: jira.v1.ProjectService.CreateStatus:input_type -> jira.v1.CreateStatusRequest
-	38,  // 71: jira.v1.ProjectService.UpdateStatus:input_type -> jira.v1.UpdateStatusRequest
-	40,  // 72: jira.v1.ProjectService.ReorderStatuses:input_type -> jira.v1.ReorderStatusesRequest
-	42,  // 73: jira.v1.ProjectService.DeleteStatus:input_type -> jira.v1.DeleteStatusRequest
-	44,  // 74: jira.v1.ProjectService.ListLabels:input_type -> jira.v1.ListLabelsRequest
-	46,  // 75: jira.v1.ProjectService.CreateLabel:input_type -> jira.v1.CreateLabelRequest
-	48,  // 76: jira.v1.ProjectService.DeleteLabel:input_type -> jira.v1.DeleteLabelRequest
-	52,  // 77: jira.v1.IssueService.ListIssues:input_type -> jira.v1.ListIssuesRequest
-	54,  // 78: jira.v1.IssueService.GetIssue:input_type -> jira.v1.GetIssueRequest
-	56,  // 79: jira.v1.IssueService.CreateIssue:input_type -> jira.v1.CreateIssueRequest
-	58,  // 80: jira.v1.IssueService.UpdateIssue:input_type -> jira.v1.UpdateIssueRequest
-	60,  // 81: jira.v1.IssueService.DeleteIssue:input_type -> jira.v1.DeleteIssueRequest
-	50,  // 82: jira.v1.IssueService.SearchIssues:input_type -> jira.v1.SearchIssuesRequest
-	62,  // 83: jira.v1.IssueService.MoveIssue:input_type -> jira.v1.MoveIssueRequest
-	64,  // 84: jira.v1.IssueService.AddComment:input_type -> jira.v1.AddCommentRequest
-	66,  // 85: jira.v1.IssueService.DeleteComment:input_type -> jira.v1.DeleteCommentRequest
-	68,  // 86: jira.v1.IssueService.CreateIssueLink:input_type -> jira.v1.CreateIssueLinkRequest
-	70,  // 87: jira.v1.IssueService.DeleteIssueLink:input_type -> jira.v1.DeleteIssueLinkRequest
-	72,  // 88: jira.v1.SprintService.ListSprints:input_type -> jira.v1.ListSprintsRequest
-	74,  // 89: jira.v1.SprintService.CreateSprint:input_type -> jira.v1.CreateSprintRequest
-	76,  // 90: jira.v1.SprintService.UpdateSprint:input_type -> jira.v1.UpdateSprintRequest
-	78,  // 91: jira.v1.SprintService.StartSprint:input_type -> jira.v1.StartSprintRequest
-	80,  // 92: jira.v1.SprintService.CompleteSprint:input_type -> jira.v1.CompleteSprintRequest
-	82,  // 93: jira.v1.SprintService.DeleteSprint:input_type -> jira.v1.DeleteSprintRequest
-	84,  // 94: jira.v1.ReportService.GetBurndownReport:input_type -> jira.v1.GetBurndownReportRequest
-	87,  // 95: jira.v1.ReportService.GetVelocityReport:input_type -> jira.v1.GetVelocityReportRequest
-	90,  // 96: jira.v1.ReportService.GetEpicRoadmap:input_type -> jira.v1.GetEpicRoadmapRequest
-	93,  // 97: jira.v1.RetroService.ListRetroItems:input_type -> jira.v1.ListRetroItemsRequest
-	95,  // 98: jira.v1.RetroService.CreateRetroItem:input_type -> jira.v1.CreateRetroItemRequest
-	97,  // 99: jira.v1.RetroService.UpdateRetroItem:input_type -> jira.v1.UpdateRetroItemRequest
-	99,  // 100: jira.v1.RetroService.DeleteRetroItem:input_type -> jira.v1.DeleteRetroItemRequest
-	101, // 101: jira.v1.RetroService.VoteRetroItem:input_type -> jira.v1.VoteRetroItemRequest
-	103, // 102: jira.v1.AiService.GetAiStatus:input_type -> jira.v1.GetAiStatusRequest
-	105, // 103: jira.v1.AiService.BreakdownStory:input_type -> jira.v1.BreakdownStoryRequest
-	108, // 104: jira.v1.AiService.EstimateStoryPoints:input_type -> jira.v1.EstimateStoryPointsRequest
-	110, // 105: jira.v1.AiService.SummarizeRetro:input_type -> jira.v1.SummarizeRetroRequest
-	17,  // 106: jira.v1.AuthService.Logout:output_type -> jira.v1.LogoutResponse
-	19,  // 107: jira.v1.AuthService.GetMe:output_type -> jira.v1.GetMeResponse
-	21,  // 108: jira.v1.AuthService.GetAuthConfig:output_type -> jira.v1.GetAuthConfigResponse
-	23,  // 109: jira.v1.AuthService.ListUsers:output_type -> jira.v1.ListUsersResponse
-	25,  // 110: jira.v1.ProjectService.ListProjects:output_type -> jira.v1.ListProjectsResponse
-	27,  // 111: jira.v1.ProjectService.GetProject:output_type -> jira.v1.GetProjectResponse
-	29,  // 112: jira.v1.ProjectService.CreateProject:output_type -> jira.v1.CreateProjectResponse
-	31,  // 113: jira.v1.ProjectService.UpdateProject:output_type -> jira.v1.UpdateProjectResponse
-	33,  // 114: jira.v1.ProjectService.DeleteProject:output_type -> jira.v1.DeleteProjectResponse
-	35,  // 115: jira.v1.ProjectService.ListStatuses:output_type -> jira.v1.ListStatusesResponse
-	37,  // 116: jira.v1.ProjectService.CreateStatus:output_type -> jira.v1.CreateStatusResponse
-	39,  // 117: jira.v1.ProjectService.UpdateStatus:output_type -> jira.v1.UpdateStatusResponse
-	41,  // 118: jira.v1.ProjectService.ReorderStatuses:output_type -> jira.v1.ReorderStatusesResponse
-	43,  // 119: jira.v1.ProjectService.DeleteStatus:output_type -> jira.v1.DeleteStatusResponse
-	45,  // 120: jira.v1.ProjectService.ListLabels:output_type -> jira.v1.ListLabelsResponse
-	47,  // 121: jira.v1.ProjectService.CreateLabel:output_type -> jira.v1.CreateLabelResponse
-	49,  // 122: jira.v1.ProjectService.DeleteLabel:output_type -> jira.v1.DeleteLabelResponse
-	53,  // 123: jira.v1.IssueService.ListIssues:output_type -> jira.v1.ListIssuesResponse
-	55,  // 124: jira.v1.IssueService.GetIssue:output_type -> jira.v1.GetIssueResponse
-	57,  // 125: jira.v1.IssueService.CreateIssue:output_type -> jira.v1.CreateIssueResponse
-	59,  // 126: jira.v1.IssueService.UpdateIssue:output_type -> jira.v1.UpdateIssueResponse
-	61,  // 127: jira.v1.IssueService.DeleteIssue:output_type -> jira.v1.DeleteIssueResponse
-	51,  // 128: jira.v1.IssueService.SearchIssues:output_type -> jira.v1.SearchIssuesResponse
-	63,  // 129: jira.v1.IssueService.MoveIssue:output_type -> jira.v1.MoveIssueResponse
-	65,  // 130: jira.v1.IssueService.AddComment:output_type -> jira.v1.AddCommentResponse
-	67,  // 131: jira.v1.IssueService.DeleteComment:output_type -> jira.v1.DeleteCommentResponse
-	69,  // 132: jira.v1.IssueService.CreateIssueLink:output_type -> jira.v1.CreateIssueLinkResponse
-	71,  // 133: jira.v1.IssueService.DeleteIssueLink:output_type -> jira.v1.DeleteIssueLinkResponse
-	73,  // 134: jira.v1.SprintService.ListSprints:output_type -> jira.v1.ListSprintsResponse
-	75,  // 135: jira.v1.SprintService.CreateSprint:output_type -> jira.v1.CreateSprintResponse
-	77,  // 136: jira.v1.SprintService.UpdateSprint:output_type -> jira.v1.UpdateSprintResponse
-	79,  // 137: jira.v1.SprintService.StartSprint:output_type -> jira.v1.StartSprintResponse
-	81,  // 138: jira.v1.SprintService.CompleteSprint:output_type -> jira.v1.CompleteSprintResponse
-	83,  // 139: jira.v1.SprintService.DeleteSprint:output_type -> jira.v1.DeleteSprintResponse
-	86,  // 140: jira.v1.ReportService.GetBurndownReport:output_type -> jira.v1.GetBurndownReportResponse
-	89,  // 141: jira.v1.ReportService.GetVelocityReport:output_type -> jira.v1.GetVelocityReportResponse
-	92,  // 142: jira.v1.ReportService.GetEpicRoadmap:output_type -> jira.v1.GetEpicRoadmapResponse
-	94,  // 143: jira.v1.RetroService.ListRetroItems:output_type -> jira.v1.ListRetroItemsResponse
-	96,  // 144: jira.v1.RetroService.CreateRetroItem:output_type -> jira.v1.CreateRetroItemResponse
-	98,  // 145: jira.v1.RetroService.UpdateRetroItem:output_type -> jira.v1.UpdateRetroItemResponse
-	100, // 146: jira.v1.RetroService.DeleteRetroItem:output_type -> jira.v1.DeleteRetroItemResponse
-	102, // 147: jira.v1.RetroService.VoteRetroItem:output_type -> jira.v1.VoteRetroItemResponse
-	104, // 148: jira.v1.AiService.GetAiStatus:output_type -> jira.v1.GetAiStatusResponse
-	107, // 149: jira.v1.AiService.BreakdownStory:output_type -> jira.v1.BreakdownStoryResponse
-	109, // 150: jira.v1.AiService.EstimateStoryPoints:output_type -> jira.v1.EstimateStoryPointsResponse
-	111, // 151: jira.v1.AiService.SummarizeRetro:output_type -> jira.v1.SummarizeRetroResponse
-	106, // [106:152] is the sub-list for method output_type
-	60,  // [60:106] is the sub-list for method input_type
-	60,  // [60:60] is the sub-list for extension type_name
-	60,  // [60:60] is the sub-list for extension extendee
-	0,   // [0:60] is the sub-list for field type_name
+	12,  // 31: jira.v1.ListCommentsResponse.comments:type_name -> jira.v1.Comment
+	14,  // 32: jira.v1.ListIssueHistoryResponse.history:type_name -> jira.v1.IssueHistory
+	1,   // 33: jira.v1.CreateIssueRequest.type:type_name -> jira.v1.IssueType
+	2,   // 34: jira.v1.CreateIssueRequest.priority:type_name -> jira.v1.IssuePriority
+	11,  // 35: jira.v1.CreateIssueResponse.issue:type_name -> jira.v1.Issue
+	1,   // 36: jira.v1.UpdateIssueRequest.type:type_name -> jira.v1.IssueType
+	2,   // 37: jira.v1.UpdateIssueRequest.priority:type_name -> jira.v1.IssuePriority
+	11,  // 38: jira.v1.UpdateIssueResponse.issue:type_name -> jira.v1.Issue
+	11,  // 39: jira.v1.MoveIssueResponse.issue:type_name -> jira.v1.Issue
+	12,  // 40: jira.v1.AddCommentResponse.comment:type_name -> jira.v1.Comment
+	4,   // 41: jira.v1.CreateIssueLinkRequest.link_type:type_name -> jira.v1.LinkType
+	13,  // 42: jira.v1.CreateIssueLinkResponse.link:type_name -> jira.v1.IssueLink
+	10,  // 43: jira.v1.ListSprintsResponse.sprints:type_name -> jira.v1.Sprint
+	10,  // 44: jira.v1.CreateSprintResponse.sprint:type_name -> jira.v1.Sprint
+	10,  // 45: jira.v1.UpdateSprintResponse.sprint:type_name -> jira.v1.Sprint
+	10,  // 46: jira.v1.StartSprintResponse.sprint:type_name -> jira.v1.Sprint
+	10,  // 47: jira.v1.CompleteSprintResponse.sprint:type_name -> jira.v1.Sprint
+	10,  // 48: jira.v1.GetBurndownReportResponse.sprint:type_name -> jira.v1.Sprint
+	89,  // 49: jira.v1.GetBurndownReportResponse.points:type_name -> jira.v1.BurndownPoint
+	3,   // 50: jira.v1.VelocityBar.status:type_name -> jira.v1.SprintStatus
+	92,  // 51: jira.v1.GetVelocityReportResponse.bars:type_name -> jira.v1.VelocityBar
+	11,  // 52: jira.v1.EpicRoadmapItem.epic:type_name -> jira.v1.Issue
+	11,  // 53: jira.v1.EpicRoadmapItem.children:type_name -> jira.v1.Issue
+	95,  // 54: jira.v1.GetEpicRoadmapResponse.epics:type_name -> jira.v1.EpicRoadmapItem
+	15,  // 55: jira.v1.ListRetroItemsResponse.items:type_name -> jira.v1.RetroItem
+	5,   // 56: jira.v1.CreateRetroItemRequest.category:type_name -> jira.v1.RetroCategory
+	15,  // 57: jira.v1.CreateRetroItemResponse.item:type_name -> jira.v1.RetroItem
+	5,   // 58: jira.v1.UpdateRetroItemRequest.category:type_name -> jira.v1.RetroCategory
+	15,  // 59: jira.v1.UpdateRetroItemResponse.item:type_name -> jira.v1.RetroItem
+	15,  // 60: jira.v1.VoteRetroItemResponse.item:type_name -> jira.v1.RetroItem
+	110, // 61: jira.v1.BreakdownStoryResponse.subtasks:type_name -> jira.v1.SuggestedSubtask
+	16,  // 62: jira.v1.AuthService.Logout:input_type -> jira.v1.LogoutRequest
+	18,  // 63: jira.v1.AuthService.GetMe:input_type -> jira.v1.GetMeRequest
+	20,  // 64: jira.v1.AuthService.GetAuthConfig:input_type -> jira.v1.GetAuthConfigRequest
+	22,  // 65: jira.v1.AuthService.ListUsers:input_type -> jira.v1.ListUsersRequest
+	24,  // 66: jira.v1.ProjectService.ListProjects:input_type -> jira.v1.ListProjectsRequest
+	26,  // 67: jira.v1.ProjectService.GetProject:input_type -> jira.v1.GetProjectRequest
+	28,  // 68: jira.v1.ProjectService.CreateProject:input_type -> jira.v1.CreateProjectRequest
+	30,  // 69: jira.v1.ProjectService.UpdateProject:input_type -> jira.v1.UpdateProjectRequest
+	32,  // 70: jira.v1.ProjectService.DeleteProject:input_type -> jira.v1.DeleteProjectRequest
+	34,  // 71: jira.v1.ProjectService.ListStatuses:input_type -> jira.v1.ListStatusesRequest
+	36,  // 72: jira.v1.ProjectService.CreateStatus:input_type -> jira.v1.CreateStatusRequest
+	38,  // 73: jira.v1.ProjectService.UpdateStatus:input_type -> jira.v1.UpdateStatusRequest
+	40,  // 74: jira.v1.ProjectService.ReorderStatuses:input_type -> jira.v1.ReorderStatusesRequest
+	42,  // 75: jira.v1.ProjectService.DeleteStatus:input_type -> jira.v1.DeleteStatusRequest
+	44,  // 76: jira.v1.ProjectService.ListLabels:input_type -> jira.v1.ListLabelsRequest
+	46,  // 77: jira.v1.ProjectService.CreateLabel:input_type -> jira.v1.CreateLabelRequest
+	48,  // 78: jira.v1.ProjectService.DeleteLabel:input_type -> jira.v1.DeleteLabelRequest
+	52,  // 79: jira.v1.IssueService.ListIssues:input_type -> jira.v1.ListIssuesRequest
+	54,  // 80: jira.v1.IssueService.GetIssue:input_type -> jira.v1.GetIssueRequest
+	60,  // 81: jira.v1.IssueService.CreateIssue:input_type -> jira.v1.CreateIssueRequest
+	62,  // 82: jira.v1.IssueService.UpdateIssue:input_type -> jira.v1.UpdateIssueRequest
+	64,  // 83: jira.v1.IssueService.DeleteIssue:input_type -> jira.v1.DeleteIssueRequest
+	50,  // 84: jira.v1.IssueService.SearchIssues:input_type -> jira.v1.SearchIssuesRequest
+	66,  // 85: jira.v1.IssueService.MoveIssue:input_type -> jira.v1.MoveIssueRequest
+	68,  // 86: jira.v1.IssueService.AddComment:input_type -> jira.v1.AddCommentRequest
+	70,  // 87: jira.v1.IssueService.DeleteComment:input_type -> jira.v1.DeleteCommentRequest
+	72,  // 88: jira.v1.IssueService.CreateIssueLink:input_type -> jira.v1.CreateIssueLinkRequest
+	74,  // 89: jira.v1.IssueService.DeleteIssueLink:input_type -> jira.v1.DeleteIssueLinkRequest
+	56,  // 90: jira.v1.IssueService.ListComments:input_type -> jira.v1.ListCommentsRequest
+	58,  // 91: jira.v1.IssueService.ListIssueHistory:input_type -> jira.v1.ListIssueHistoryRequest
+	76,  // 92: jira.v1.SprintService.ListSprints:input_type -> jira.v1.ListSprintsRequest
+	78,  // 93: jira.v1.SprintService.CreateSprint:input_type -> jira.v1.CreateSprintRequest
+	80,  // 94: jira.v1.SprintService.UpdateSprint:input_type -> jira.v1.UpdateSprintRequest
+	82,  // 95: jira.v1.SprintService.StartSprint:input_type -> jira.v1.StartSprintRequest
+	84,  // 96: jira.v1.SprintService.CompleteSprint:input_type -> jira.v1.CompleteSprintRequest
+	86,  // 97: jira.v1.SprintService.DeleteSprint:input_type -> jira.v1.DeleteSprintRequest
+	88,  // 98: jira.v1.ReportService.GetBurndownReport:input_type -> jira.v1.GetBurndownReportRequest
+	91,  // 99: jira.v1.ReportService.GetVelocityReport:input_type -> jira.v1.GetVelocityReportRequest
+	94,  // 100: jira.v1.ReportService.GetEpicRoadmap:input_type -> jira.v1.GetEpicRoadmapRequest
+	97,  // 101: jira.v1.RetroService.ListRetroItems:input_type -> jira.v1.ListRetroItemsRequest
+	99,  // 102: jira.v1.RetroService.CreateRetroItem:input_type -> jira.v1.CreateRetroItemRequest
+	101, // 103: jira.v1.RetroService.UpdateRetroItem:input_type -> jira.v1.UpdateRetroItemRequest
+	103, // 104: jira.v1.RetroService.DeleteRetroItem:input_type -> jira.v1.DeleteRetroItemRequest
+	105, // 105: jira.v1.RetroService.VoteRetroItem:input_type -> jira.v1.VoteRetroItemRequest
+	107, // 106: jira.v1.AiService.GetAiStatus:input_type -> jira.v1.GetAiStatusRequest
+	109, // 107: jira.v1.AiService.BreakdownStory:input_type -> jira.v1.BreakdownStoryRequest
+	112, // 108: jira.v1.AiService.EstimateStoryPoints:input_type -> jira.v1.EstimateStoryPointsRequest
+	114, // 109: jira.v1.AiService.SummarizeRetro:input_type -> jira.v1.SummarizeRetroRequest
+	17,  // 110: jira.v1.AuthService.Logout:output_type -> jira.v1.LogoutResponse
+	19,  // 111: jira.v1.AuthService.GetMe:output_type -> jira.v1.GetMeResponse
+	21,  // 112: jira.v1.AuthService.GetAuthConfig:output_type -> jira.v1.GetAuthConfigResponse
+	23,  // 113: jira.v1.AuthService.ListUsers:output_type -> jira.v1.ListUsersResponse
+	25,  // 114: jira.v1.ProjectService.ListProjects:output_type -> jira.v1.ListProjectsResponse
+	27,  // 115: jira.v1.ProjectService.GetProject:output_type -> jira.v1.GetProjectResponse
+	29,  // 116: jira.v1.ProjectService.CreateProject:output_type -> jira.v1.CreateProjectResponse
+	31,  // 117: jira.v1.ProjectService.UpdateProject:output_type -> jira.v1.UpdateProjectResponse
+	33,  // 118: jira.v1.ProjectService.DeleteProject:output_type -> jira.v1.DeleteProjectResponse
+	35,  // 119: jira.v1.ProjectService.ListStatuses:output_type -> jira.v1.ListStatusesResponse
+	37,  // 120: jira.v1.ProjectService.CreateStatus:output_type -> jira.v1.CreateStatusResponse
+	39,  // 121: jira.v1.ProjectService.UpdateStatus:output_type -> jira.v1.UpdateStatusResponse
+	41,  // 122: jira.v1.ProjectService.ReorderStatuses:output_type -> jira.v1.ReorderStatusesResponse
+	43,  // 123: jira.v1.ProjectService.DeleteStatus:output_type -> jira.v1.DeleteStatusResponse
+	45,  // 124: jira.v1.ProjectService.ListLabels:output_type -> jira.v1.ListLabelsResponse
+	47,  // 125: jira.v1.ProjectService.CreateLabel:output_type -> jira.v1.CreateLabelResponse
+	49,  // 126: jira.v1.ProjectService.DeleteLabel:output_type -> jira.v1.DeleteLabelResponse
+	53,  // 127: jira.v1.IssueService.ListIssues:output_type -> jira.v1.ListIssuesResponse
+	55,  // 128: jira.v1.IssueService.GetIssue:output_type -> jira.v1.GetIssueResponse
+	61,  // 129: jira.v1.IssueService.CreateIssue:output_type -> jira.v1.CreateIssueResponse
+	63,  // 130: jira.v1.IssueService.UpdateIssue:output_type -> jira.v1.UpdateIssueResponse
+	65,  // 131: jira.v1.IssueService.DeleteIssue:output_type -> jira.v1.DeleteIssueResponse
+	51,  // 132: jira.v1.IssueService.SearchIssues:output_type -> jira.v1.SearchIssuesResponse
+	67,  // 133: jira.v1.IssueService.MoveIssue:output_type -> jira.v1.MoveIssueResponse
+	69,  // 134: jira.v1.IssueService.AddComment:output_type -> jira.v1.AddCommentResponse
+	71,  // 135: jira.v1.IssueService.DeleteComment:output_type -> jira.v1.DeleteCommentResponse
+	73,  // 136: jira.v1.IssueService.CreateIssueLink:output_type -> jira.v1.CreateIssueLinkResponse
+	75,  // 137: jira.v1.IssueService.DeleteIssueLink:output_type -> jira.v1.DeleteIssueLinkResponse
+	57,  // 138: jira.v1.IssueService.ListComments:output_type -> jira.v1.ListCommentsResponse
+	59,  // 139: jira.v1.IssueService.ListIssueHistory:output_type -> jira.v1.ListIssueHistoryResponse
+	77,  // 140: jira.v1.SprintService.ListSprints:output_type -> jira.v1.ListSprintsResponse
+	79,  // 141: jira.v1.SprintService.CreateSprint:output_type -> jira.v1.CreateSprintResponse
+	81,  // 142: jira.v1.SprintService.UpdateSprint:output_type -> jira.v1.UpdateSprintResponse
+	83,  // 143: jira.v1.SprintService.StartSprint:output_type -> jira.v1.StartSprintResponse
+	85,  // 144: jira.v1.SprintService.CompleteSprint:output_type -> jira.v1.CompleteSprintResponse
+	87,  // 145: jira.v1.SprintService.DeleteSprint:output_type -> jira.v1.DeleteSprintResponse
+	90,  // 146: jira.v1.ReportService.GetBurndownReport:output_type -> jira.v1.GetBurndownReportResponse
+	93,  // 147: jira.v1.ReportService.GetVelocityReport:output_type -> jira.v1.GetVelocityReportResponse
+	96,  // 148: jira.v1.ReportService.GetEpicRoadmap:output_type -> jira.v1.GetEpicRoadmapResponse
+	98,  // 149: jira.v1.RetroService.ListRetroItems:output_type -> jira.v1.ListRetroItemsResponse
+	100, // 150: jira.v1.RetroService.CreateRetroItem:output_type -> jira.v1.CreateRetroItemResponse
+	102, // 151: jira.v1.RetroService.UpdateRetroItem:output_type -> jira.v1.UpdateRetroItemResponse
+	104, // 152: jira.v1.RetroService.DeleteRetroItem:output_type -> jira.v1.DeleteRetroItemResponse
+	106, // 153: jira.v1.RetroService.VoteRetroItem:output_type -> jira.v1.VoteRetroItemResponse
+	108, // 154: jira.v1.AiService.GetAiStatus:output_type -> jira.v1.GetAiStatusResponse
+	111, // 155: jira.v1.AiService.BreakdownStory:output_type -> jira.v1.BreakdownStoryResponse
+	113, // 156: jira.v1.AiService.EstimateStoryPoints:output_type -> jira.v1.EstimateStoryPointsResponse
+	115, // 157: jira.v1.AiService.SummarizeRetro:output_type -> jira.v1.SummarizeRetroResponse
+	110, // [110:158] is the sub-list for method output_type
+	62,  // [62:110] is the sub-list for method input_type
+	62,  // [62:62] is the sub-list for extension type_name
+	62,  // [62:62] is the sub-list for extension extendee
+	0,   // [0:62] is the sub-list for field type_name
 }
 
 func init() { file_jira_v1_jira_proto_init() }
@@ -7139,14 +7434,14 @@ func file_jira_v1_jira_proto_init() {
 	if File_jira_v1_jira_proto != nil {
 		return
 	}
-	file_jira_v1_jira_proto_msgTypes[52].OneofWrappers = []any{}
+	file_jira_v1_jira_proto_msgTypes[56].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_jira_v1_jira_proto_rawDesc), len(file_jira_v1_jira_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   106,
+			NumMessages:   110,
 			NumExtensions: 0,
 			NumServices:   7,
 		},
