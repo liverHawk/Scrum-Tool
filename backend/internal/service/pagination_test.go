@@ -56,6 +56,14 @@ func TestListIssuesPages(t *testing.T) {
 	if connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("bad token: want InvalidArgument, got %v", err)
 	}
+	first, err := issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid, PageSize: 2}))
+	if err != nil || first.Msg.NextPageToken == "" {
+		t.Fatalf("first page: %v", err)
+	}
+	_, err = issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid, PageSize: 2, Search: "x", PageToken: first.Msg.NextPageToken}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("token reused with another query: want InvalidArgument, got %v", err)
+	}
 }
 
 // GetIssue returns only the latest comments/history; the rest is reachable page by page, with no gaps.

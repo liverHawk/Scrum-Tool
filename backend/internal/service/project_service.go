@@ -158,6 +158,9 @@ func (s *ProjectService) DeleteProject(ctx context.Context, req *connect.Request
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
+	if err := lockProject(ctx, tx, p.Id); err != nil {
+		return nil, err
+	}
 	// Read inside the transaction so an issue created concurrently can't be deleted without being de-indexed.
 	var issueIDs []string
 	if s.Search != nil {
@@ -337,6 +340,9 @@ func (s *ProjectService) DeleteStatus(ctx context.Context, req *connect.Request[
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
+	if err := lockProject(ctx, tx, st.ProjectId); err != nil {
+		return nil, err
+	}
 	if used > 0 {
 		fb := req.Msg.FallbackStatusId
 		if fb == "" || fb == st.Id {

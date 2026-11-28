@@ -199,6 +199,7 @@ export const JA: Record<string, string> = {
   'Show older comments': '以前のコメントを表示',
   'Show more history': 'さらに履歴を表示',
   'No issue with key {key}': 'キー {key} の課題はありません',
+  'An issue cannot link to itself': '課題を自分自身にリンクすることはできません',
   'Delete item': 'アイテムを削除',
 
   // --- 設定 ---

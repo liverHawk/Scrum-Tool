@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"database/sql"
 	"errors"
 	"log"
@@ -12,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	jirav1 "jira/backend/gen/jira/v1"
 	"jira/backend/internal/db"
@@ -125,8 +128,35 @@ func (s *IssueService) getIssue(ctx context.Context, id string) (*jirav1.Issue, 
 	return list[0], nil
 }
 
+// lockProject takes the project row's lock. Every transaction that writes issue rows takes it first, so
+// they all share one lock order (project, then issues) and cannot deadlock on each other's rows, and the
+// per-project rules checked inside them (one-level tree, closed sprints, rank gaps) see each other's
+// committed work instead of racing past each other on Postgres. SQLite serializes writers anyway.
+func lockProject(ctx context.Context, tx *db.Tx, projectID string) error {
+	res, err := tx.Exec(ctx, `UPDATE projects SET issue_seq = issue_seq WHERE id = ?`, projectID)
+	if err != nil {
+		return errInternal(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errNotFound("project")
+	}
+	return nil
+}
+
+// lockProjectOfIssue is lockProject for the project an issue belongs to.
+func lockProjectOfIssue(ctx context.Context, tx *db.Tx, issueID string) error {
+	res, err := tx.Exec(ctx, `UPDATE projects SET issue_seq = issue_seq WHERE id = (SELECT project_id FROM issues WHERE id = ?)`, issueID)
+	if err != nil {
+		return errInternal(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errNotFound("issue")
+	}
+	return nil
+}
+
 // lockIssue write-locks an issue (its row in Postgres, the database in SQLite) and then reads it, all in
-// tx. Edits to one issue therefore serialize, and the old values written to issue_history, which burndown
+// tx; call lockProjectOfIssue first. Edits to one issue therefore serialize, and the old values written to issue_history, which burndown
 // replays, are the values actually replaced rather than a stale read from before a concurrent edit.
 func lockIssue(ctx context.Context, tx *db.Tx, id string) (*jirav1.Issue, error) {
 	res, err := tx.Exec(ctx, `UPDATE issues SET updated_at = updated_at WHERE id = ?`, id)
@@ -199,12 +229,14 @@ func (s *IssueService) ListIssues(ctx context.Context, req *connect.Request[jira
 			return nil, err
 		}
 	}
+	// The token carries a fingerprint of the filters, so a token from one query can't page through another.
+	fp := listFingerprint(m)
 	offset := 0
-	if f, err := decodeToken(m.PageToken, "issues", 1); err != nil {
+	if f, err := decodeToken(m.PageToken, "issues", 2); err != nil {
 		return nil, err
 	} else if f != nil {
-		if offset, err = strconv.Atoi(f[0]); err != nil || offset < 0 || size == 0 {
-			return nil, errInvalid("invalid page_token")
+		if offset, err = strconv.Atoi(f[0]); err != nil || offset < 0 || size == 0 || f[1] != fp {
+			return nil, errInvalid("invalid page_token (it belongs to a different query)")
 		}
 	}
 	suffix := "WHERE " + strings.Join(conds, " AND ")
@@ -226,9 +258,18 @@ func (s *IssueService) ListIssues(ctx context.Context, req *connect.Request[jira
 	out := &jirav1.ListIssuesResponse{Issues: list}
 	if size > 0 && len(list) > size {
 		out.Issues = list[:size]
-		out.NextPageToken = encodeToken("issues", strconv.Itoa(offset+size))
+		out.NextPageToken = encodeToken("issues", strconv.Itoa(offset+size), fp)
 	}
 	return connect.NewResponse(out), nil
+}
+
+// listFingerprint hashes a ListIssues request's filters (everything but the paging fields).
+func listFingerprint(m *jirav1.ListIssuesRequest) string {
+	c := proto.Clone(m).(*jirav1.ListIssuesRequest)
+	c.PageSize, c.PageToken = 0, ""
+	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(c)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
 }
 
 func escapeLike(s string) string {
@@ -503,15 +544,6 @@ func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jir
 			return nil, errInternal(err)
 		}
 	}
-	if err := validateRefs(ctx, s.Store, m.ProjectId, statusID, m.SprintId, m.EpicId, m.ParentId, m.AssigneeId); err != nil {
-		return nil, err
-	}
-	if err := checkHierarchy(ctx, s.Store, "", typ, m.ParentId, m.EpicId); err != nil {
-		return nil, err
-	}
-	if err := checkSprintOpen(ctx, s.Store, m.SprintId); err != nil {
-		return nil, err
-	}
 	prio := priorityToDB(m.Priority)
 
 	tx, err := s.Store.BeginTx(ctx)
@@ -520,9 +552,19 @@ func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jir
 	}
 	defer tx.Rollback()
 
-	// UPDATE first so concurrent creators serialize on the project row before reading the sequence.
+	// Bumping the sequence is this transaction's project lock (see lockProject): it comes first, so the
+	// checks below see a settled parent, epic and sprint.
 	if _, err := tx.Exec(ctx, `UPDATE projects SET issue_seq = issue_seq + 1 WHERE id = ?`, m.ProjectId); err != nil {
 		return nil, errInternal(err)
+	}
+	if err := validateRefs(ctx, tx, m.ProjectId, statusID, m.SprintId, m.EpicId, m.ParentId, m.AssigneeId); err != nil {
+		return nil, err
+	}
+	if err := checkHierarchy(ctx, tx, "", typ, m.ParentId, m.EpicId); err != nil {
+		return nil, err
+	}
+	if err := checkSprintOpen(ctx, tx, m.SprintId); err != nil {
+		return nil, err
 	}
 	var key string
 	var seq int
@@ -614,6 +656,9 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
+	if err := lockProjectOfIssue(ctx, tx, m.Id); err != nil {
+		return nil, err
+	}
 	cur, err := lockIssue(ctx, tx, m.Id)
 	if err != nil {
 		return nil, err
@@ -771,6 +816,9 @@ func (s *IssueService) DeleteIssue(ctx context.Context, req *connect.Request[jir
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
+	if err := lockProjectOfIssue(ctx, tx, req.Msg.Id); err != nil {
+		return nil, err
+	}
 	// parent_id cascades, so sub-tasks vanish with the issue. Collect them in the same transaction as the
 	// delete so none can slip in between, and de-index them too.
 	gone, err := withDescendants(ctx, tx, s.Search != nil, req.Msg.Id)
@@ -793,36 +841,30 @@ func (s *IssueService) DeleteIssue(ctx context.Context, req *connect.Request[jir
 	return connect.NewResponse(&jirav1.DeleteIssueResponse{}), nil
 }
 
-// minRankGap is how close two ranks may get before the project is renumbered. Clients drop an issue at the
-// midpoint of its neighbours, so each drop in the same spot halves the gap; float64 would run out after
-// ~50 halvings, and this leaves a wide margin.
+// minRankGap is how close two ranks in one list may get before the list is renumbered. Clients drop an
+// issue at the midpoint of its neighbours, so each drop in the same spot halves the gap; float64 would run
+// out after ~50 halvings, and this leaves a wide margin.
 const minRankGap = 1e-6
 
-// rebalanceRanks renumbers every issue of a project to 1000, 2000, ... keeping the current order.
-func rebalanceRanks(ctx context.Context, tx *db.Tx, projectID string) error {
-	rows, err := tx.Query(ctx, `SELECT id FROM issues WHERE project_id = ? ORDER BY rank, created_at, id`, projectID)
-	if err != nil {
-		return err
+// sprintCond matches the issues of one sprint, or of the backlog for "".
+func sprintCond(sprintID string) (string, []any) {
+	if sprintID == "" {
+		return "sprint_id IS NULL", nil
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for i, id := range ids {
-		if _, err := tx.Exec(ctx, `UPDATE issues SET rank = ? WHERE id = ?`, float64(i+1)*1000, id); err != nil {
-			return err
-		}
-	}
-	return nil
+	return "sprint_id = ?", []any{sprintID}
+}
+
+// rebalanceRanks renumbers the issues of one sprint (or the backlog) to 1000, 2000, ... in their current
+// order, in a single statement. Every list a client ranks in (a backlog list, a board column) lies within
+// one sprint, so renumbering the sprint keeps every such list's order. Ranks of different sprints may
+// then coincide, which is harmless: they are never compared.
+func rebalanceRanks(ctx context.Context, tx *db.Tx, projectID, sprintID string) error {
+	cond, args := sprintCond(sprintID)
+	// UPDATE ... FROM needs SQLite 3.33+; both drivers are well past that.
+	_, err := tx.Exec(ctx, `UPDATE issues SET rank = r.n * 1000.0
+		FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY rank, created_at, id) AS n FROM issues WHERE project_id = ? AND `+cond+`) r
+		WHERE issues.id = r.id`, append([]any{projectID}, args...)...)
+	return err
 }
 
 // MoveIssue updates status, sprint and rank in one call (board / backlog drag & drop).
@@ -837,11 +879,9 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
-	// A move may rebalance, which writes every issue of the project. Taking the project row first gives
-	// all moves one lock order (project, then issues), so two rebalancing moves on Postgres queue up
-	// instead of deadlocking on each other's issue rows.
-	if _, err := tx.Exec(ctx, `UPDATE projects SET issue_seq = issue_seq WHERE id = (SELECT project_id FROM issues WHERE id = ?)`, m.Id); err != nil {
-		return nil, errInternal(err)
+	// A move may rebalance, which writes every issue of a list; the project lock comes first (lockProject).
+	if err := lockProjectOfIssue(ctx, tx, m.Id); err != nil {
+		return nil, err
 	}
 	cur, err := lockIssue(ctx, tx, m.Id)
 	if err != nil {
@@ -886,13 +926,24 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 	// until they reload; there is no push channel yet to tell them.
 	rebalanced := false
 	if newRank != cur.Rank {
+		// Only neighbours in the list the client ranked in count: the backlog (update_sprint) ranks within a
+		// sprint across statuses, the board within one status column of a sprint. Ranks of other lists may
+		// sit arbitrarily close without harm.
+		cond, args := sprintCond(newSprint)
+		q := `SELECT COUNT(*) FROM issues WHERE project_id = ? AND id <> ? AND type <> 'EPIC' AND ` + cond
+		args = append([]any{cur.ProjectId, m.Id}, args...)
+		if !m.UpdateSprint {
+			q += ` AND status_id = ?`
+			args = append(args, newStatus)
+		}
+		q += ` AND rank > ? AND rank < ?`
+		args = append(args, newRank-minRankGap, newRank+minRankGap)
 		var crowded int
-		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE project_id = ? AND id <> ? AND rank > ? AND rank < ?`,
-			cur.ProjectId, m.Id, newRank-minRankGap, newRank+minRankGap).Scan(&crowded); err != nil {
+		if err := tx.QueryRow(ctx, q, args...).Scan(&crowded); err != nil {
 			return nil, errInternal(err)
 		}
 		if crowded > 0 || newRank < minRankGap {
-			if err := rebalanceRanks(ctx, tx, cur.ProjectId); err != nil {
+			if err := rebalanceRanks(ctx, tx, cur.ProjectId, newSprint); err != nil {
 				return nil, errInternal(err)
 			}
 			rebalanced = true

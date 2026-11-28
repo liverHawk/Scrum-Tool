@@ -309,8 +309,9 @@ func TestRankRebalance(t *testing.T) {
 	if !rebalanced {
 		t.Fatal("ranks were never rebalanced")
 	}
+	// The movers live in the backlog, so that list was renumbered; other sprints keep their ranks.
 	got := map[string]float64{}
-	list, _ := issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid}))
+	list, _ := issues.ListIssues(e.ctx, connect.NewRequest(&jirav1.ListIssuesRequest{ProjectId: pid, BacklogOnly: true}))
 	for i, is := range list.Msg.Issues {
 		got[is.Id] = is.Rank
 		if i > 0 && is.Rank-list.Msg.Issues[i-1].Rank < 1 {
@@ -420,5 +421,76 @@ func TestConcurrentEditsKeepHistoryChain(t *testing.T) {
 	got, _ := issues.GetIssue(e.ctx, connect.NewRequest(&jirav1.GetIssueRequest{Id: id}))
 	if prev != strconv.Itoa(int(got.Msg.Issue.StoryPoints)) {
 		t.Fatalf("last history value %s != current points %d", prev, got.Msg.Issue.StoryPoints)
+	}
+}
+
+// A rank that merely equals one in another list (another sprint) is not crowding and must not renumber.
+func TestNoRebalanceAcrossLists(t *testing.T) {
+	e := setup(t)
+	hc := e.authed()
+	issues := jirav1connect.NewIssueServiceClient(hc, e.url)
+	projects := jirav1connect.NewProjectServiceClient(hc, e.url)
+	sprints := jirav1connect.NewSprintServiceClient(hc, e.url)
+	pl, _ := projects.ListProjects(e.ctx, connect.NewRequest(&jirav1.ListProjectsRequest{}))
+	pid := pl.Msg.Projects[0].Id
+	sp, err := sprints.CreateSprint(e.ctx, connect.NewRequest(&jirav1.CreateSprintRequest{ProjectId: pid, Name: "Later"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inSprint, err := issues.CreateIssue(e.ctx, connect.NewRequest(&jirav1.CreateIssueRequest{ProjectId: pid, Title: "planned", SprintId: sp.Msg.Sprint.Id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	backlog, err := issues.CreateIssue(e.ctx, connect.NewRequest(&jirav1.CreateIssueRequest{ProjectId: pid, Title: "loose"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Same rank as the sprint issue, but in the backlog list (where no other issue is near it).
+	r, err := issues.MoveIssue(e.ctx, connect.NewRequest(&jirav1.MoveIssueRequest{Id: backlog.Msg.Issue.Id, UpdateSprint: true, Rank: inSprint.Msg.Issue.Rank}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Msg.Rebalanced {
+		t.Fatal("a cross-list rank collision triggered a rebalance")
+	}
+}
+
+// Two concurrent edits that are each valid alone must not together build a sub-task under a sub-task
+// (on Postgres they could both pass their checks before either committed).
+func TestConcurrentHierarchyEdits(t *testing.T) {
+	e := setup(t)
+	hc := e.authed()
+	issues := jirav1connect.NewIssueServiceClient(hc, e.url)
+	projects := jirav1connect.NewProjectServiceClient(hc, e.url)
+	pl, _ := projects.ListProjects(e.ctx, connect.NewRequest(&jirav1.ListProjectsRequest{}))
+	pid := pl.Msg.Projects[0].Id
+	mk := func(title string) string {
+		r, err := issues.CreateIssue(e.ctx, connect.NewRequest(&jirav1.CreateIssueRequest{ProjectId: pid, Title: title, Type: jirav1.IssueType_ISSUE_TYPE_TASK}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Msg.Issue.Id
+	}
+	sub := jirav1.IssueType_ISSUE_TYPE_SUBTASK
+	for round := 0; round < 10; round++ {
+		q, p, c := mk("q"), mk("p"), mk("c")
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { // c becomes a sub-task of p
+			defer wg.Done()
+			_, _ = issues.UpdateIssue(e.ctx, connect.NewRequest(&jirav1.UpdateIssueRequest{Id: c, Type: &sub, ParentId: &p}))
+		}()
+		go func() { // p becomes a sub-task of q
+			defer wg.Done()
+			_, _ = issues.UpdateIssue(e.ctx, connect.NewRequest(&jirav1.UpdateIssueRequest{Id: p, Type: &sub, ParentId: &q}))
+		}()
+		wg.Wait()
+		var bad int
+		if err := e.store.QueryRow(e.ctx, `SELECT COUNT(*) FROM issues c JOIN issues p ON p.id = c.parent_id WHERE p.type = 'SUBTASK'`).Scan(&bad); err != nil {
+			t.Fatal(err)
+		}
+		if bad > 0 {
+			t.Fatalf("round %d: a sub-task ended up under a sub-task", round)
+		}
 	}
 }

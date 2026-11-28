@@ -173,7 +173,7 @@ const LINK_LABEL: Record<number, string> = {
             <datalist id="link-candidates">
               @for (i of linkCandidates(); track i.id) { <option [value]="i.key">{{ i.title }}</option> }
             </datalist>
-            <button class="btn tonal" (click)="addLink()" [disabled]="!linkTarget()">{{ 'Link' | t }}</button>
+            <button class="btn tonal" (click)="addLink()" [disabled]="!linkQuery().trim()">{{ 'Link' | t }}</button>
           </div>
 
           <h3>{{ 'Comments' | t }}</h3>
@@ -487,7 +487,11 @@ export class IssueDialog {
       const p = this.store.current();
       try {
         const res = p ? await this.rpc.issue.listIssues({ projectId: p.id, search: typed, pageSize: 1 }) : undefined;
-        const hit = res?.issues.find((i) => i.key.toLowerCase() === typed.toLowerCase() && i.id !== this.input.issueId);
+        const hit = res?.issues.find((i) => i.key.toLowerCase() === typed.toLowerCase());
+        if (hit?.id === this.input.issueId) {
+          this.error.set(this.i18n.t('An issue cannot link to itself'));
+          return;
+        }
         target = hit?.id ?? '';
       } catch (e) {
         this.error.set(errorMessage(e));

@@ -232,6 +232,9 @@ func (s *SprintService) CompleteSprint(ctx context.Context, req *connect.Request
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
+	if err := lockProject(ctx, tx, cur.ProjectId); err != nil {
+		return nil, err
+	}
 
 	// Close first: the status guard makes a concurrent second completion fail instead of double-moving issues.
 	res, err := tx.Exec(ctx, `UPDATE sprints SET status = 'CLOSED' WHERE id = ? AND status = 'ACTIVE'`, cur.Id)
@@ -313,6 +316,9 @@ func (s *SprintService) DeleteSprint(ctx context.Context, req *connect.Request[j
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
+	if err := lockProject(ctx, tx, cur.ProjectId); err != nil {
+		return nil, err
+	}
 	// issues.sprint_id is ON DELETE SET NULL, so contents return to the backlog; record that move first.
 	rows, err := tx.Query(ctx, `SELECT id FROM issues WHERE sprint_id = ?`, cur.Id)
 	if err != nil {
