@@ -13,6 +13,7 @@ const NAV = [
   { path: 'roadmap', label: 'Roadmap', icon: 'timeline' },
   { path: 'reports', label: 'Reports', icon: 'insights' },
   { path: 'retro', label: 'Retrospective', icon: 'forum' },
+  { path: 'guide', label: 'Scrum guide', icon: 'school' },
   { path: 'settings', label: 'Settings', icon: 'settings' },
 ];
 
