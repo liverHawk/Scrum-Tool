@@ -13,6 +13,8 @@ import { PRIORITY_META, TYPE_META } from '../../core/ui';
     :host { display: block; }
     .card { display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; padding: 13px; cursor: pointer;
       background: var(--mat-sys-surface-container-lowest); border: 1px solid var(--mat-sys-outline-variant); border-radius: 8px; }
+    .card.related { background: color-mix(in srgb, var(--mat-sys-tertiary-container) 55%, var(--mat-sys-surface-container-lowest));
+      border-color: color-mix(in srgb, var(--mat-sys-tertiary) 45%, transparent); border-left: 4px solid var(--mat-sys-tertiary); }
     .card:hover, .card:focus-visible { border-color: var(--mat-sys-primary); outline: none; }
     .title { margin: 0; font: 500 14px/20px Roboto, sans-serif; overflow-wrap: anywhere; }
     mat-icon { font-size: 16px; width: 16px; height: 16px; flex: none; }
@@ -41,7 +43,7 @@ import { PRIORITY_META, TYPE_META } from '../../core/ui';
   `,
   template: `
     @if (variant() === 'row') {
-      <div class="card row" tabindex="0" [attr.aria-label]="issue().key + ' ' + issue().title">
+      <div class="card row" [class.related]="related()" tabindex="0" [attr.aria-label]="issue().key + ' ' + issue().title">
         <mat-icon [style.color]="type().color" [title]="type().label | t">{{ type().icon }}</mat-icon>
         <span class="key">{{ issue().key }}</span>
         <p class="title">{{ issue().title }}</p>
@@ -62,7 +64,7 @@ import { PRIORITY_META, TYPE_META } from '../../core/ui';
         </div>
       </div>
     } @else {
-    <div class="card" tabindex="0" [attr.aria-label]="issue().key + ' ' + issue().title">
+    <div class="card" [class.related]="related()" tabindex="0" [attr.aria-label]="issue().key + ' ' + issue().title">
       <p class="title">{{ issue().title }}</p>
       @if (related()) { <span class="tag rel">{{ 'Related' | t }}</span> }
       @if (epic(); as e) {
