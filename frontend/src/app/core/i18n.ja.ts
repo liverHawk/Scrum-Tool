@@ -25,6 +25,7 @@ export const JA: Record<string, string> = {
   'Google sign-in is not configured on this server.': 'このサーバーでは Google ログインが設定されていません。',
   'This Google account is not allowed to use this workspace.': 'この Google アカウントはこのワークスペースを利用できません。',
   'Your Google account email is not verified.': 'Google アカウントのメールアドレスが確認されていません。',
+  'This email is already linked to a different Google account.': 'このメールアドレスは、別の Google アカウントにすでに紐付けられています。',
   'Sign-in was cancelled.': 'ログインがキャンセルされました。',
   'The sign-in session expired. Please try again.': 'ログインの有効期限が切れました。もう一度お試しください。',
   'Google sign-in failed. Please try again.': 'Google ログインに失敗しました。もう一度お試しください。',
