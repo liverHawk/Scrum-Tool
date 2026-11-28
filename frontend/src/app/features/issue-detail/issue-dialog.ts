@@ -214,7 +214,7 @@ const LINK_LABEL: Record<number, string> = {
               @for (n of fib; track n) { <option [value]="n" [selected]="n === d.issue!.storyPoints">{{ n }}</option> }
             </select><mat-icon>expand_more</mat-icon></span>
             @if (estimateHint(); as e) {
-              <div class="box hint">{{ 'Suggested:' | t }}<b>{{ '{n} pts' | t: { n: e.points } }}</b> — {{ e.reasoning }}
+              <div class="box hint">{{ 'Suggested:' | t }} <b>{{ '{n} pts' | t: { n: e.points } }}</b> — {{ e.reasoning }}
                 <button class="btn" (click)="update({ storyPoints: e.points }); estimateHint.set(null)">{{ 'Apply' | t }}</button></div>
             }
           </div>

@@ -124,8 +124,10 @@ var publicProcedures = map[string]bool{
 }
 
 // NewInterceptor returns a unary interceptor that authenticates requests.
-// Public procedures pass through; all others require a valid session.
-func NewInterceptor(s *db.Store) connect.UnaryInterceptorFunc {
+// Public procedures pass through; all others require a valid session. When allow is non-nil, a session
+// whose user's email no longer passes it is revoked and rejected, so shrinking ALLOWED_EMAILS locks
+// people out on their next request instead of when their session expires.
+func NewInterceptor(s *db.Store, allow func(email string) bool) connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			token := TokenFromHeader(req.Header())
@@ -133,6 +135,10 @@ func NewInterceptor(s *db.Store) connect.UnaryInterceptorFunc {
 				user, err := LookupUser(ctx, s, token)
 				if err != nil {
 					return nil, connect.NewError(connect.CodeInternal, err)
+				}
+				if user != nil && allow != nil && !allow(user.Email) {
+					_ = DeleteSession(ctx, s, token)
+					user = nil
 				}
 				if user != nil {
 					ctx = context.WithValue(ctx, ctxKey{}, user)

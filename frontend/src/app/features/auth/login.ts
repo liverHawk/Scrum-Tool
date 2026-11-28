@@ -67,7 +67,8 @@ export class Login {
   constructor() {
     const code = inject(ActivatedRoute).snapshot.queryParamMap.get('error');
     if (code) {
-      this.message.set(ERRORS[code] ?? ERRORS['server']);
+      // hasOwn: ?error=constructor / toString must not resolve to inherited Object members.
+      this.message.set(Object.hasOwn(ERRORS, code) ? ERRORS[code] : ERRORS['server']);
       // Drop the code so a refresh doesn't keep showing a stale error.
       void this.router.navigate([], { queryParams: { error: null }, replaceUrl: true });
     }

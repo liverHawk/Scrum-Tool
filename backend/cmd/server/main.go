@@ -73,6 +73,9 @@ func run() error {
 		}
 	}
 	deps := &service.Deps{Store: store, GoogleOAuth: googleAuth != nil, SecureCookie: secure}
+	if googleAuth != nil {
+		deps.Allowed = googleAuth.IsAllowed // also revokes sessions of people removed from ALLOWED_EMAILS
+	}
 	if key := os.Getenv("GEMINI_API_KEY"); key != "" {
 		g, err := service.NewGemini(ctx, key, os.Getenv("GEMINI_MODEL"))
 		if err != nil {
