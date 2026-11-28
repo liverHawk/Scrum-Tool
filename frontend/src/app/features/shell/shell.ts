@@ -1,7 +1,9 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter, map } from 'rxjs';
 import { AuthStore } from '../../core/auth.store';
 import { ProjectStore } from '../../core/project.store';
 import { I18n, Lang, TPipe } from '../../core/i18n';
@@ -16,6 +18,9 @@ const NAV = [
   { path: 'guide', label: 'Scrum guide', icon: 'school' },
   { path: 'settings', label: 'Settings', icon: 'settings' },
 ];
+
+/** Screens that work without a project, so they render before the first one exists. */
+const PROJECT_FREE = ['/guide'];
 
 const LANGS: { code: Lang; label: string }[] = [
   { code: 'en', label: 'EN' },
@@ -109,7 +114,7 @@ const THEMES: { mode: ThemeMode; label: string; icon: string }[] = [
         }
       </nav>
       <main>
-        @if (projects.current()) { <router-outlet /> }
+        @if (projects.current() || projectFree()) { <router-outlet /> }
         @else if (!projects.loading()) {
           <div class="page"><p class="muted">{{ 'No projects yet. Create one under Settings.' | t }}</p></div>
         }
@@ -126,6 +131,12 @@ export class Shell {
   protected readonly langs = LANGS;
   protected readonly i18n = inject(I18n);
   protected readonly nav = signal(window.innerWidth >= 900);
+  private readonly router = inject(Router);
+  private readonly url = toSignal(
+    this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map((e) => e.urlAfterRedirects)),
+    { initialValue: this.router.url },
+  );
+  protected readonly projectFree = computed(() => PROJECT_FREE.some((p) => this.url().split(/[?#]/)[0] === p));
   protected readonly initials = computed(() =>
     (this.auth.user()?.name ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join(''),
   );

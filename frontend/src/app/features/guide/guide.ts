@@ -1,7 +1,8 @@
-import { Component, inject } from '@angular/core';
+import { Component, computed, inject } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
-import { I18n } from '../../core/i18n';
+import { I18n, Lang } from '../../core/i18n';
 
 /**
  * A static explainer of Scrum and how each part maps onto this app's screens.
@@ -9,6 +10,18 @@ import { I18n } from '../../core/i18n';
  * English-keyed i18n dictionary.
  */
 type L = { en: string; ja: string };
+
+/** The same shape with every en/ja pair replaced by the string for one language. */
+type Loc<T> = T extends L ? string : T extends readonly (infer U)[] ? Loc<U>[] : T extends object ? { [K in keyof T]: Loc<T[K]> } : T;
+
+function loc<T>(v: T, lang: Lang): Loc<T> {
+  if (Array.isArray(v)) return v.map((x) => loc(x, lang)) as Loc<T>;
+  if (v && typeof v === 'object') {
+    if ('en' in v && 'ja' in v) return (v as L)[lang] as Loc<T>;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, loc(x, lang)])) as Loc<T>;
+  }
+  return v as Loc<T>;
+}
 
 interface Step { icon: string; title: L; body: L; link?: { path: string; label: L } }
 interface Card { icon: string; title: L; body: L; points?: L[]; timebox?: L; link?: { path: string; label: L } }
@@ -74,7 +87,7 @@ const ROLES: Card[] = [
       { en: 'Makes the backlog transparent and understood', ja: 'バックログを透明にし、理解されるようにする' },
     ] },
   { icon: 'support', title: { en: 'Scrum Master', ja: 'スクラムマスター' },
-    body: { en: 'Makes Scrum work for the team and the organization. A servant leader, not a manager.', ja: 'チームと組織でスクラムが機能するようにする。管理者ではなく、支援するリーダー。' },
+    body: { en: 'Makes Scrum work for the team and the organization. A true leader who serves the Scrum Team and the larger organization.', ja: 'チームと組織でスクラムが機能するようにする。スクラムチームと組織に奉仕する、真のリーダー。' },
     points: [
       { en: 'Coaches self-management', ja: '自己管理をコーチする' },
       { en: 'Removes impediments', ja: '障害を取り除く' },
@@ -140,9 +153,11 @@ const VALUES: Card[] = [
   { icon: 'bolt', title: { en: 'Courage', ja: '勇気' }, body: { en: 'Have the courage to do the right thing and tackle hard problems.', ja: '正しいことをし、難しい問題に取り組む勇気を持つ。' } },
 ];
 
+const CONTENT = { t: T, cycle: CYCLE, pillars: PILLARS, roles: ROLES, events: EVENTS, artifacts: ARTIFACTS, glossary: GLOSSARY, values: VALUES };
+
 @Component({
   selector: 'app-guide',
-  imports: [MatIconModule, RouterLink],
+  imports: [MatIconModule, RouterLink, NgTemplateOutlet],
   styles: `
     .page { max-width: 1080px; }
     .page-head p { max-width: 720px; }
@@ -150,9 +165,9 @@ const VALUES: Card[] = [
     section > h2 { margin: 0 0 4px; font: 600 18px/24px Roboto, sans-serif; }
     section > .muted { margin: 0 0 12px; font: 400 13px/20px Roboto, sans-serif; }
     section > h2 + .grid { margin-top: 12px; }
-    .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-    .grid.wide { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
-    .card { display: flex; flex-direction: column; gap: 8px; padding: 16px; font: 400 14px/20px Roboto, sans-serif; }
+    .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
+    .grid.wide { grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
+    .card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 16px; font: 400 14px/20px Roboto, sans-serif; overflow-wrap: anywhere; }
     .card h3 { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 15px/20px Roboto, sans-serif; }
     .card h3 mat-icon { color: var(--mat-sys-primary); font-size: 20px; width: 20px; height: 20px; flex: none; }
     .card p { margin: 0; }
@@ -164,9 +179,9 @@ const VALUES: Card[] = [
     .go:hover { text-decoration: underline; }
     .go mat-icon { font-size: 16px; width: 16px; height: 16px; }
 
-    .cycle { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; list-style: none; margin: 0; padding: 0; counter-reset: step; }
-    @media (max-width: 1000px) { .cycle { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); } }
-    .cycle li { position: relative; counter-increment: step; }
+    /* Sized by the content area, not the viewport, so the side nav can't squeeze it. */
+    .cycle { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap: 12px; list-style: none; margin: 0; padding: 0; counter-reset: step; }
+    .cycle li { counter-increment: step; }
     .cycle .num { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; flex: none;
       background: var(--mat-sys-primary); color: var(--mat-sys-on-primary); font: 600 12px/16px Roboto, sans-serif; }
     .cycle .num::before { content: counter(step); }
@@ -181,108 +196,71 @@ const VALUES: Card[] = [
     .source { margin: 0; font: 400 12px/16px Roboto, sans-serif; }
   `,
   template: `
+    @let c = content();
+    <ng-template #card let-x>
+      <div class="box card">
+        <h3><mat-icon aria-hidden="true">{{ x.icon }}</mat-icon>{{ x.title }}</h3>
+        <p class="grow">{{ x.body }}</p>
+        @if (x.points) { <ul>@for (p of x.points; track $index) { <li>{{ p }}</li> }</ul> }
+        @if (x.timebox) { <span class="chip tb"><mat-icon aria-hidden="true">schedule</mat-icon>{{ c.t.timebox }}: {{ x.timebox }}</span> }
+        @if (x.link) { <a class="go" [routerLink]="x.link.path">{{ x.link.label }}<mat-icon aria-hidden="true">arrow_forward</mat-icon></a> }
+      </div>
+    </ng-template>
+
     <div class="page">
       <div class="page-head">
-        <h1>{{ tx(t.title) }}</h1>
-        <p class="muted">{{ tx(t.intro) }}</p>
+        <h1>{{ c.t.title }}</h1>
+        <p class="muted">{{ c.t.intro }}</p>
       </div>
 
       <section>
-        <h2>{{ tx(t.cycleTitle) }}</h2>
-        <p class="muted">{{ tx(t.cycleSub) }}</p>
+        <h2>{{ c.t.cycleTitle }}</h2>
+        <p class="muted">{{ c.t.cycleSub }}</p>
         <ol class="cycle">
-          @for (s of cycle; track s.icon + s.title.en) {
+          @for (s of c.cycle; track $index) {
             <li class="box card">
-              <h3><span class="num"></span>{{ tx(s.title) }}</h3>
-              <p class="grow">{{ tx(s.body) }}</p>
-              @if (s.link) { <a class="go" [routerLink]="s.link.path">{{ tx(s.link.label) }}<mat-icon>arrow_forward</mat-icon></a> }
+              <h3><span class="num" aria-hidden="true"></span>{{ s.title }}</h3>
+              <p class="grow">{{ s.body }}</p>
+              @if (s.link) { <a class="go" [routerLink]="s.link.path">{{ s.link.label }}<mat-icon aria-hidden="true">arrow_forward</mat-icon></a> }
             </li>
           }
         </ol>
-        <div class="loop"><mat-icon>replay</mat-icon>{{ tx(t.repeat) }}</div>
+        <div class="loop"><mat-icon aria-hidden="true">replay</mat-icon>{{ c.t.repeat }}</div>
       </section>
 
-      <section>
-        <h2>{{ tx(t.pillarsTitle) }}</h2>
-        <div class="grid">
-          @for (c of pillars; track c.icon) {
-            <div class="box card"><h3><mat-icon>{{ c.icon }}</mat-icon>{{ tx(c.title) }}</h3><p>{{ tx(c.body) }}</p></div>
-          }
-        </div>
-      </section>
+      @for (s of sections(); track $index) {
+        <section>
+          <h2>{{ s.title }}</h2>
+          <div class="grid" [class.wide]="s.wide">
+            @for (x of s.cards; track $index) { <ng-container *ngTemplateOutlet="card; context: { $implicit: x }" /> }
+          </div>
+        </section>
+        @if (s.glossaryAfter) {
+          <section>
+            <h2>{{ c.t.glossaryTitle }}</h2>
+            <dl class="box">
+              @for (g of c.glossary; track $index) { <dt>{{ g.term }}</dt><dd>{{ g.desc }}</dd> }
+            </dl>
+          </section>
+        }
+      }
 
-      <section>
-        <h2>{{ tx(t.rolesTitle) }}</h2>
-        <div class="grid wide">
-          @for (c of roles; track c.icon) {
-            <div class="box card">
-              <h3><mat-icon>{{ c.icon }}</mat-icon>{{ tx(c.title) }}</h3>
-              <p>{{ tx(c.body) }}</p>
-              <ul>@for (p of c.points ?? []; track p.en) { <li>{{ tx(p) }}</li> }</ul>
-            </div>
-          }
-        </div>
-      </section>
-
-      <section>
-        <h2>{{ tx(t.eventsTitle) }}</h2>
-        <div class="grid wide">
-          @for (c of events; track c.title.en) {
-            <div class="box card">
-              <h3><mat-icon>{{ c.icon }}</mat-icon>{{ tx(c.title) }}</h3>
-              <p class="grow">{{ tx(c.body) }}</p>
-              @if (c.timebox) { <span class="chip tb" [attr.aria-label]="tx(t.timebox)"><mat-icon>schedule</mat-icon>{{ tx(c.timebox) }}</span> }
-              @if (c.link) { <a class="go" [routerLink]="c.link.path">{{ tx(c.link.label) }}<mat-icon>arrow_forward</mat-icon></a> }
-            </div>
-          }
-        </div>
-      </section>
-
-      <section>
-        <h2>{{ tx(t.artifactsTitle) }}</h2>
-        <div class="grid wide">
-          @for (c of artifacts; track c.title.en) {
-            <div class="box card">
-              <h3><mat-icon>{{ c.icon }}</mat-icon>{{ tx(c.title) }}</h3>
-              <p class="grow">{{ tx(c.body) }}</p>
-              @if (c.link) { <a class="go" [routerLink]="c.link.path">{{ tx(c.link.label) }}<mat-icon>arrow_forward</mat-icon></a> }
-            </div>
-          }
-        </div>
-      </section>
-
-      <section>
-        <h2>{{ tx(t.glossaryTitle) }}</h2>
-        <dl class="box">
-          @for (g of glossary; track g.term.en) { <dt>{{ tx(g.term) }}</dt><dd>{{ tx(g.desc) }}</dd> }
-        </dl>
-      </section>
-
-      <section>
-        <h2>{{ tx(t.valuesTitle) }}</h2>
-        <div class="grid">
-          @for (c of values; track c.icon) {
-            <div class="box card"><h3><mat-icon>{{ c.icon }}</mat-icon>{{ tx(c.title) }}</h3><p>{{ tx(c.body) }}</p></div>
-          }
-        </div>
-      </section>
-
-      <p class="muted source">{{ tx(t.source) }}</p>
+      <p class="muted source">{{ c.t.source }}</p>
     </div>
   `,
 })
 export class Guide {
   private readonly i18n = inject(I18n);
-  protected readonly t = T;
-  protected readonly cycle = CYCLE;
-  protected readonly pillars = PILLARS;
-  protected readonly roles = ROLES;
-  protected readonly events = EVENTS;
-  protected readonly artifacts = ARTIFACTS;
-  protected readonly glossary = GLOSSARY;
-  protected readonly values = VALUES;
-
-  protected tx(l: L): string {
-    return l[this.i18n.lang()];
-  }
+  /** Resolved once per language change rather than per string on every change-detection pass. */
+  protected readonly content = computed(() => loc(CONTENT, this.i18n.lang()));
+  protected readonly sections = computed(() => {
+    const c = this.content();
+    return [
+      { title: c.t.pillarsTitle, cards: c.pillars, wide: false, glossaryAfter: false },
+      { title: c.t.rolesTitle, cards: c.roles, wide: true, glossaryAfter: false },
+      { title: c.t.eventsTitle, cards: c.events, wide: true, glossaryAfter: false },
+      { title: c.t.artifactsTitle, cards: c.artifacts, wide: true, glossaryAfter: true },
+      { title: c.t.valuesTitle, cards: c.values, wide: false, glossaryAfter: false },
+    ];
+  });
 }
