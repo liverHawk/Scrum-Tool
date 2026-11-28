@@ -365,3 +365,25 @@ func TestMigrationDedupesGoogleSub(t *testing.T) {
 		t.Fatalf("oldest row keeps google_sub, the rest are cleared: kept=%q cleared=%q", kept, cleared)
 	}
 }
+
+// A removed user loses every session, not just the one that was used, so re-adding the address later
+// can't revive an old device.
+func TestRemovedUserLosesAllSessions(t *testing.T) {
+	e := setupGoogle(t, []string{"someone-else@gmail.com"}, map[string]any{"sub": "s", "email": "x@gmail.com", "email_verified": true})
+	ctx := context.Background()
+	if _, err := e.store.Exec(ctx, `INSERT INTO users (id, email, name, created_at) VALUES ('u1', 'gone@gmail.com', 'n', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	laptop, _, _ := auth.CreateSession(ctx, e.store, "u1")
+	phone, _, _ := auth.CreateSession(ctx, e.store, "u1")
+	c := jirav1connect.NewAuthServiceClient(&http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		r.Header.Set("Authorization", "Bearer "+laptop)
+		return http.DefaultTransport.RoundTrip(r)
+	})}, e.app.URL)
+	if _, err := c.GetMe(ctx, connect.NewRequest(&jirav1.GetMeRequest{})); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("want Unauthenticated, got %v", err)
+	}
+	if u, err := auth.LookupUser(ctx, e.store, phone); err != nil || u != nil {
+		t.Fatalf("the other device's session must be gone too: %v %v", u, err)
+	}
+}

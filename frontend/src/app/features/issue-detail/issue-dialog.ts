@@ -89,6 +89,7 @@ const LINK_LABEL: Record<number, string> = {
     .field { margin-bottom: 16px; }
     .field > label, .field > .lh { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font: 500 11px/16px Roboto, sans-serif; letter-spacing: .3px; color: var(--mat-sys-on-surface-variant); }
     .hint { padding: 10px; margin-top: 8px; font: 400 12px/16px Roboto, sans-serif; }
+    .hint b { margin-left: 4px; }
     .hint .btn { height: 24px; padding: 0 12px; margin-top: 8px; font-size: 11px; }
     .labels { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; }
     .labels .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border-radius: 4px; font: 500 11px/16px Roboto, sans-serif; letter-spacing: .3px; }
@@ -214,7 +215,7 @@ const LINK_LABEL: Record<number, string> = {
               @for (n of fib; track n) { <option [value]="n" [selected]="n === d.issue!.storyPoints">{{ n }}</option> }
             </select><mat-icon>expand_more</mat-icon></span>
             @if (estimateHint(); as e) {
-              <div class="box hint">{{ 'Suggested:' | t }} <b>{{ '{n} pts' | t: { n: e.points } }}</b> — {{ e.reasoning }}
+              <div class="box hint">{{ 'Suggested:' | t }}<b>{{ '{n} pts' | t: { n: e.points } }}</b> — {{ e.reasoning }}
                 <button class="btn" (click)="update({ storyPoints: e.points }); estimateHint.set(null)">{{ 'Apply' | t }}</button></div>
             }
           </div>

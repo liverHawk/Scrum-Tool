@@ -73,9 +73,10 @@ func run() error {
 		}
 	}
 	deps := &service.Deps{Store: store, GoogleOAuth: googleAuth != nil, SecureCookie: secure}
-	if googleAuth != nil {
-		deps.Allowed = googleAuth.IsAllowed // also revokes sessions of people removed from ALLOWED_EMAILS
-	}
+	// Applies to existing sessions even when the OAuth client is not configured: tightening ALLOWED_EMAILS
+	// must not leave older sessions working.
+	allowList := auth.NormalizeAllowed(strings.Split(os.Getenv("ALLOWED_EMAILS"), ","))
+	deps.Allowed = func(email string) bool { return auth.AllowedEmail(allowList, email) }
 	if key := os.Getenv("GEMINI_API_KEY"); key != "" {
 		g, err := service.NewGemini(ctx, key, os.Getenv("GEMINI_MODEL"))
 		if err != nil {

@@ -137,7 +137,9 @@ func NewInterceptor(s *db.Store, allow func(email string) bool) connect.UnaryInt
 					return nil, connect.NewError(connect.CodeInternal, err)
 				}
 				if user != nil && allow != nil && !allow(user.Email) {
-					_ = DeleteSession(ctx, s, token)
+					// Revoke all of the user's sessions, not just this one, so re-adding the address later
+					// can't revive an old device's session.
+					_, _ = s.Exec(ctx, `DELETE FROM sessions WHERE user_id = ?`, user.Id)
 					user = nil
 				}
 				if user != nil {

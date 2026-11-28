@@ -58,6 +58,17 @@ type Google struct {
 	client  *http.Client
 }
 
+// NormalizeAllowed lower-cases and trims allow-list entries and drops empty ones.
+func NormalizeAllowed(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, a := range in {
+		if a = strings.ToLower(strings.TrimSpace(a)); a != "" {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 // NewGoogle builds the handler set. It returns nil when no client id/secret is configured.
 func NewGoogle(store *db.Store, c GoogleConfig) *Google {
 	if c.ClientID == "" || c.ClientSecret == "" {
@@ -71,12 +82,7 @@ func NewGoogle(store *db.Store, c GoogleConfig) *Google {
 	if info == "" {
 		info = googleUserInfoURL
 	}
-	allowed := make([]string, 0, len(c.Allowed))
-	for _, a := range c.Allowed {
-		if a = strings.ToLower(strings.TrimSpace(a)); a != "" {
-			allowed = append(allowed, a)
-		}
-	}
+	allowed := NormalizeAllowed(c.Allowed)
 	return &Google{
 		cfg: oauth2.Config{
 			ClientID: c.ClientID, ClientSecret: c.ClientSecret, RedirectURL: c.RedirectURL,
@@ -259,17 +265,27 @@ func (g *Google) upsertUser(ctx context.Context, ui *userInfo) (string, error) {
 		`INSERT INTO users (id, email, password_hash, name, avatar_url, google_sub, created_at) VALUES (?, ?, '', ?, ?, ?, ?)`,
 		id, ui.Email, nameOr(ui), ui.Picture, ui.Sub, time.Now().UTC().Format(time.RFC3339))
 	if err != nil {
-		// Probably a concurrent sign-in created the row first; if so, use it.
-		again, ferr := g.findOrLink(ctx, ui)
-		switch {
-		case errors.Is(ferr, ErrAccountConflict):
-			return "", ferr // e.g. the winner is bound to a different Google account
-		case ferr == nil && again != "":
-			return again, nil
+		// Probably a concurrent sign-in created the row first. Look it up read-only: re-running the full
+		// link path here could revoke sessions or rewrite rows after an unrelated INSERT failure.
+		if won, ferr := g.userBySub(ctx, ui.Sub); ferr == nil && won != "" {
+			return won, nil
+		}
+		var otherSub string
+		if qerr := g.store.QueryRow(ctx, `SELECT google_sub FROM users WHERE email = ?`, ui.Email).Scan(&otherSub); qerr == nil && otherSub != "" && otherSub != ui.Sub {
+			return "", ErrAccountConflict // the email was just taken by a different Google account
 		}
 		return "", err
 	}
 	return id, nil
+}
+
+func (g *Google) userBySub(ctx context.Context, sub string) (string, error) {
+	var id string
+	err := g.store.QueryRow(ctx, `SELECT id FROM users WHERE google_sub = ?`, sub).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
 }
 
 // findOrLink returns the existing user for this Google identity ("" when there is none), linking an
@@ -291,6 +307,12 @@ func (g *Google) findOrLink(ctx context.Context, ui *userInfo) (string, error) {
 		_, err = g.store.Exec(ctx,
 			`UPDATE users SET name = ?, avatar_url = COALESCE(NULLIF(?, ''), avatar_url), email = ? WHERE id = ?`,
 			nameOr(ui), ui.Picture, ui.Email, id)
+		if err != nil {
+			// A concurrent writer may have taken the address between the check and the update.
+			if e := g.store.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE email = ? AND id <> ?`, ui.Email, id).Scan(&taken); e == nil && taken > 0 {
+				return "", ErrAccountConflict
+			}
+		}
 		return id, err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
