@@ -3,6 +3,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
 import { I18n, Lang, TPipe } from '../../core/i18n';
+import { ProjectStore } from '../../core/project.store';
 
 /**
  * A static explainer of Scrum and how each part maps onto this app's screens.
@@ -200,7 +201,7 @@ const CONTENT = { t: TEXT, cycle: CYCLE, pillars: PILLARS, roles: ROLES, events:
         <p class="grow">{{ x.body }}</p>
         @if (x.points) { <ul>@for (p of x.points; track $index) { <li>{{ p }}</li> }</ul> }
         @if (x.timebox) { <span class="chip tb"><mat-icon aria-hidden="true">schedule</mat-icon>{{ c.t.timebox }}: {{ x.timebox }}</span> }
-        @if (x.link) { <a class="go" [routerLink]="x.link.path">{{ x.link.label }}<mat-icon aria-hidden="true">arrow_forward</mat-icon></a> }
+        @if (x.link && store.current()) { <a class="go" [routerLink]="x.link.path">{{ x.link.label }}<mat-icon aria-hidden="true">arrow_forward</mat-icon></a> }
       </div>
     </ng-template>
 
@@ -218,7 +219,7 @@ const CONTENT = { t: TEXT, cycle: CYCLE, pillars: PILLARS, roles: ROLES, events:
             <li class="box card">
               <h3><span class="num">{{ $index + 1 }}</span>{{ s.title }}</h3>
               <p class="grow">{{ s.body }}</p>
-              @if (s.link) { <a class="go" [routerLink]="s.link.path">{{ s.link.label }}<mat-icon aria-hidden="true">arrow_forward</mat-icon></a> }
+              @if (s.link && store.current()) { <a class="go" [routerLink]="s.link.path">{{ s.link.label }}<mat-icon aria-hidden="true">arrow_forward</mat-icon></a> }
             </li>
           }
         </ol>
@@ -263,6 +264,8 @@ const CONTENT = { t: TEXT, cycle: CYCLE, pillars: PILLARS, roles: ROLES, events:
 })
 export class Guide {
   private readonly i18n = inject(I18n);
+  /** Links go to project screens, so they are hidden until a project exists. */
+  protected readonly store = inject(ProjectStore);
   /** Resolved once per language change rather than per string on every change-detection pass. */
   protected readonly content = computed(() => loc(CONTENT, this.i18n.lang()));
 }

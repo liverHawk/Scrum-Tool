@@ -8,7 +8,7 @@ import {
   WorkflowStatus,
 } from '../../gen/jira/v1/jira_pb';
 import { AuthStore } from './auth.store';
-import { Rpc } from './rpc.service';
+import { Rpc, errorMessage } from './rpc.service';
 
 const KEY = 'jira.project';
 
@@ -25,8 +25,12 @@ export class ProjectStore {
   readonly sprints = signal<Sprint[]>([]);
   readonly users = signal<User[]>([]);
   readonly loading = signal(false);
-  /** True once the project list has loaded (or failed to), so "no projects" is a real answer. */
+  /** True once the project list has loaded, so an empty list really means "no projects". */
   readonly ready = signal(false);
+  /** Set when the initial project list could not be loaded. */
+  readonly loadError = signal<string | null>(null);
+  /** Bumped on every init/reset so a response from a previous session is dropped. */
+  private generation = 0;
 
   readonly activeSprint = computed(() => this.sprints().find((s) => s.status === SprintStatus.ACTIVE) ?? null);
   readonly userById = computed(() => new Map(this.users().map((u) => [u.id, u])));
@@ -41,7 +45,9 @@ export class ProjectStore {
   }
 
   private reset(): void {
+    this.generation++;
     this.ready.set(false);
+    this.loadError.set(null);
     this.projects.set([]);
     this.current.set(null);
     this.statuses.set([]);
@@ -50,12 +56,15 @@ export class ProjectStore {
   }
 
   async init(): Promise<void> {
-    let projects, users;
-    try {
-      [projects, users] = await Promise.all([this.rpc.project.listProjects({}), this.rpc.auth.listUsers({})]);
-    } finally {
-      this.ready.set(true);
-    }
+    const gen = ++this.generation;
+    this.loadError.set(null);
+    const res = await Promise.all([this.rpc.project.listProjects({}), this.rpc.auth.listUsers({})]).catch((e: unknown) => {
+      if (gen === this.generation) this.loadError.set(errorMessage(e));
+      return null;
+    });
+    if (!res || gen !== this.generation) return;
+    const [projects, users] = res;
+    this.ready.set(true);
     this.projects.set(projects.projects);
     this.users.set(users.users);
     let saved: string | null = null;

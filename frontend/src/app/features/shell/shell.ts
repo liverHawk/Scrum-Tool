@@ -1,9 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { filter, map } from 'rxjs';
+import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthStore } from '../../core/auth.store';
 import { ProjectStore } from '../../core/project.store';
 import { I18n, Lang, TPipe } from '../../core/i18n';
@@ -111,10 +109,7 @@ const THEMES: { mode: ThemeMode; label: string; icon: string }[] = [
         }
       </nav>
       <main>
-        @if (projects.current() || (projectFree() && projects.ready())) { <router-outlet /> }
-        @else if (projects.ready() && !projects.loading()) {
-          <div class="page"><p class="muted">{{ 'No projects yet. Create one under Settings.' | t }}</p></div>
-        }
+        <router-outlet />
       </main>
     </div>
   `,
@@ -128,22 +123,8 @@ export class Shell {
   protected readonly langs = LANGS;
   protected readonly i18n = inject(I18n);
   protected readonly nav = signal(window.innerWidth >= 900);
-  private readonly router = inject(Router);
-  /** Routes marked `data.projectFree` (Settings, Guide) render before the first project exists. */
-  protected readonly projectFree = toSignal(
-    this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map(() => this.isProjectFree())),
-    { initialValue: this.isProjectFree() },
-  );
   protected readonly initials = computed(() =>
     (this.auth.user()?.name ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join(''),
   );
 
-  private isProjectFree(): boolean {
-    let r: ActivatedRouteSnapshot | null = this.router.routerState.snapshot.root;
-    while (r) {
-      if (r.data['projectFree']) return true;
-      r = r.firstChild;
-    }
-    return false;
-  }
 }
