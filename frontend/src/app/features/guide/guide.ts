@@ -72,7 +72,7 @@ const CYCLE: Step[] = [
   { icon: 'insights', title: { en: 'Sprint review', ja: 'スプリントレビュー' },
     body: { en: 'The team shows what it built to stakeholders and updates the backlog with what it learned.', ja: '作ったものを関係者に見せ、学びをもとにバックログを見直す。' },
     link: { path: '/reports', label: { en: 'Open Reports', ja: 'レポートを開く' } } },
-  { icon: 'forum', title: { en: 'Retrospective', ja: 'レトロスペクティブ' },
+  { icon: 'forum', title: { en: 'Retrospective', ja: 'ふりかえり' },
     body: { en: 'The team looks at how it worked and picks concrete improvements for the next sprint.', ja: '進め方を振り返り、次のスプリントで試す具体的な改善を選ぶ。' },
     link: { path: '/retro', label: { en: 'Open Retrospective', ja: 'ふりかえりを開く' } } },
 ];
@@ -117,7 +117,7 @@ const EVENTS: Card[] = [
     body: { en: 'The team and stakeholders inspect the increment and decide what to do next. A working session, not a demo-only meeting.', ja: 'チームと関係者でインクリメントを検査し、次に何をするかを決める。発表会ではなく作業の場。' },
     timebox: { en: '≤ 4 hours for a 1-month sprint', ja: '1か月スプリントで最大4時間' },
     link: { path: '/reports', label: { en: 'Check burndown & velocity', ja: 'バーンダウンとベロシティを確認' } } },
-  { icon: 'forum', title: { en: 'Sprint Retrospective', ja: 'スプリントレトロスペクティブ' },
+  { icon: 'forum', title: { en: 'Sprint Retrospective', ja: 'スプリントのふりかえり (レトロスペクティブ)' },
     body: { en: 'The team inspects individuals, interactions, processes and tools, and picks the most helpful improvements.', ja: '人、関係性、プロセス、ツールを検査し、最も効果的な改善を選ぶ。' },
     timebox: { en: '≤ 3 hours for a 1-month sprint', ja: '1か月スプリントで最大3時間' },
     link: { path: '/retro', label: { en: 'Run a Keep / Problem / Try', ja: 'KPT でふりかえる' } } },
@@ -179,11 +179,9 @@ const CONTENT = { t: TEXT, cycle: CYCLE, pillars: PILLARS, roles: ROLES, events:
     .go mat-icon { font-size: 16px; width: 16px; height: 16px; }
 
     /* Sized by the content area, not the viewport, so the side nav can't squeeze it. */
-    .cycle { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap: 12px; list-style: none; margin: 0; padding: 0; counter-reset: step; }
-    .cycle li { counter-increment: step; }
+    .cycle { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap: 12px; list-style: none; margin: 0; padding: 0; }
     .cycle .num { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; flex: none;
       background: var(--mat-sys-primary); color: var(--mat-sys-on-primary); font: 600 12px/16px Roboto, sans-serif; }
-    .cycle .num::before { content: counter(step); }
     .loop { display: flex; align-items: center; gap: 6px; margin-top: 10px; font: 500 13px/20px Roboto, sans-serif; color: var(--mat-sys-on-surface-variant); }
     .loop mat-icon { font-size: 18px; width: 18px; height: 18px; }
 
@@ -215,10 +213,10 @@ const CONTENT = { t: TEXT, cycle: CYCLE, pillars: PILLARS, roles: ROLES, events:
       <section>
         <h2>{{ c.t.cycleTitle }}</h2>
         <p class="muted">{{ c.t.cycleSub }}</p>
-        <ol class="cycle">
+        <ol class="cycle" role="list">
           @for (s of c.cycle; track $index) {
             <li class="box card">
-              <h3><span class="num" aria-hidden="true"></span>{{ s.title }}</h3>
+              <h3><span class="num">{{ $index + 1 }}</span>{{ s.title }}</h3>
               <p class="grow">{{ s.body }}</p>
               @if (s.link) { <a class="go" [routerLink]="s.link.path">{{ s.link.label }}<mat-icon aria-hidden="true">arrow_forward</mat-icon></a> }
             </li>

@@ -111,8 +111,8 @@ const THEMES: { mode: ThemeMode; label: string; icon: string }[] = [
         }
       </nav>
       <main>
-        @if (projects.current() || projectFree()) { <router-outlet /> }
-        @else if (!projects.loading()) {
+        @if (projects.current() || (projectFree() && projects.ready())) { <router-outlet /> }
+        @else if (projects.ready() && !projects.loading()) {
           <div class="page"><p class="muted">{{ 'No projects yet. Create one under Settings.' | t }}</p></div>
         }
       </main>

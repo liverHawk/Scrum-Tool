@@ -25,6 +25,8 @@ export class ProjectStore {
   readonly sprints = signal<Sprint[]>([]);
   readonly users = signal<User[]>([]);
   readonly loading = signal(false);
+  /** True once the project list has loaded (or failed to), so "no projects" is a real answer. */
+  readonly ready = signal(false);
 
   readonly activeSprint = computed(() => this.sprints().find((s) => s.status === SprintStatus.ACTIVE) ?? null);
   readonly userById = computed(() => new Map(this.users().map((u) => [u.id, u])));
@@ -39,6 +41,7 @@ export class ProjectStore {
   }
 
   private reset(): void {
+    this.ready.set(false);
     this.projects.set([]);
     this.current.set(null);
     this.statuses.set([]);
@@ -47,7 +50,12 @@ export class ProjectStore {
   }
 
   async init(): Promise<void> {
-    const [projects, users] = await Promise.all([this.rpc.project.listProjects({}), this.rpc.auth.listUsers({})]);
+    let projects, users;
+    try {
+      [projects, users] = await Promise.all([this.rpc.project.listProjects({}), this.rpc.auth.listUsers({})]);
+    } finally {
+      this.ready.set(true);
+    }
     this.projects.set(projects.projects);
     this.users.set(users.users);
     let saved: string | null = null;
