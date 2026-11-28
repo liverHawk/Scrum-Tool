@@ -27,7 +27,8 @@ export function semanticMatches(query: () => string): Signal<Set<string>> {
     const q = query().trim();
     const projectId = store.current()?.id;
     const mine = ++seq;
-    if (!q || !projectId) {
+    // Skip one-character queries: they cost a paid call and the plain filter already handles them.
+    if (q.length < 2 || !projectId) {
       ids.set(new Set());
       return;
     }
@@ -40,7 +41,7 @@ export function semanticMatches(query: () => string): Signal<Set<string>> {
         // A bonus on top of the plain filter; drop stale matches instead of surfacing the error.
         if (mine === seq) ids.set(new Set());
       }
-    }, 400);
+    }, 500);
     onCleanup(() => clearTimeout(timer));
   });
   return ids;

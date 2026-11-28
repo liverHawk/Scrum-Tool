@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -22,6 +23,14 @@ type Search struct {
 	base string // .../dataStores/<id>
 	http *http.Client
 }
+
+// apiError is a non-2xx reply from the Discovery Engine API.
+type apiError struct {
+	status int
+	msg    string
+}
+
+func (e *apiError) Error() string { return e.msg }
 
 // NewSearch builds a client. location is usually "global".
 func NewSearch(ctx context.Context, projectID, location, dataStoreID string) (*Search, error) {
@@ -66,13 +75,13 @@ func (s *Search) do(ctx context.Context, method, path string, body any) ([]byte,
 	defer resp.Body.Close()
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("discovery engine %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(out)))
+		return nil, &apiError{status: resp.StatusCode, msg: fmt.Sprintf("discovery engine %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(out)))}
 	}
 	return out, nil
 }
 
-// searchPageSize caps semantic matches: the index has no relevance cutoff, so a small page keeps
-// small projects from matching everything.
+// searchPageSize caps semantic matches. The index has no relevance cutoff, so a query always returns
+// up to this many hits, however weak; a small page limits how much noise that adds.
 const searchPageSize = 10
 
 // issueDoc is what gets indexed for one issue.
@@ -97,6 +106,10 @@ func (s *Search) upsert(ctx context.Context, d issueDoc) error {
 
 func (s *Search) remove(ctx context.Context, id string) error {
 	_, err := s.do(ctx, http.MethodDelete, "/branches/default_branch/documents/"+url.PathEscape(id), nil)
+	var ae *apiError
+	if errors.As(err, &ae) && ae.status == http.StatusNotFound {
+		return nil // never indexed or already gone: the goal state is reached
+	}
 	return err
 }
 
@@ -104,15 +117,19 @@ func (s *Search) remove(ctx context.Context, id string) error {
 func (s *Search) query(ctx context.Context, q, projectID string) ([]string, error) {
 	body := map[string]any{"query": q, "pageSize": searchPageSize}
 	// Scope to the project in the index so other projects' issues don't fill the page. IDs are UUIDs, but
-	// quote defensively. If the data store schema doesn't allow filtering yet, retry unfiltered; the SQL
-	// project filter in SearchIssues still keeps results correct.
+	// quote defensively. If the data store schema doesn't allow filtering yet (HTTP 400), retry unfiltered;
+	// the SQL project filter in SearchIssues still keeps results correct. Other failures (auth, quota,
+	// timeouts) are not retried, so they don't double the latency.
 	body["filter"] = fmt.Sprintf("project_id: ANY(%q)", projectID)
 	out, err := s.do(ctx, http.MethodPost, "/servingConfigs/default_search:search", body)
 	if err != nil {
+		var ae *apiError
+		if !errors.As(err, &ae) || ae.status != http.StatusBadRequest {
+			return nil, err
+		}
 		delete(body, "filter")
-		var err2 error
-		if out, err2 = s.do(ctx, http.MethodPost, "/servingConfigs/default_search:search", body); err2 != nil {
-			return nil, err2
+		if out, err = s.do(ctx, http.MethodPost, "/servingConfigs/default_search:search", body); err != nil {
+			return nil, err
 		}
 	}
 	var res struct {
@@ -211,7 +228,10 @@ func (d *Deps) loadIssueDoc(ctx context.Context, id string) (*issueDoc, error) {
 	return &doc, rows.Err()
 }
 
-// ReindexAll pushes every issue; run once in the background at startup so existing data is searchable.
+// ReindexAll queues every issue for the sync worker; run once in the background at startup so existing
+// data is searchable. Going through the worker keeps updates ordered with live edits, so a stale snapshot
+// can never overwrite a newer upsert or resurrect a deleted issue. Blocks (rather than drops) when the
+// queue is full.
 func (d *Deps) ReindexAll(ctx context.Context) {
 	rows, err := d.Store.Query(ctx, `SELECT id FROM issues`)
 	if err != nil {
@@ -226,18 +246,13 @@ func (d *Deps) ReindexAll(ctx context.Context) {
 		}
 	}
 	rows.Close()
-	n, failed := 0, 0
+	d.startSyncWorker()
 	for _, id := range ids {
-		doc, err := d.loadIssueDoc(ctx, id)
-		if err != nil || doc == nil {
-			continue
+		select {
+		case d.syncCh <- id:
+		case <-ctx.Done():
+			return
 		}
-		if err := d.Search.upsert(ctx, *doc); err != nil {
-			failed++
-			log.Printf("search reindex %s: %v", id, err)
-			continue
-		}
-		n++
 	}
-	log.Printf("search reindex: %d issues indexed, %d failed", n, failed)
+	log.Printf("search reindex: queued %d issues", len(ids))
 }
