@@ -173,7 +173,7 @@ export class Backlog {
       this.issues.set(res.issues);
       this.error.set('');
     } catch (e) {
-      this.error.set(errorMessage(e));
+      if (seq === this.loadSeq) this.error.set(errorMessage(e));
     }
   }
 
@@ -205,12 +205,13 @@ export class Backlog {
     if (sprintId === issue.sprintId && rank === issue.rank) return;
 
     const before = this.issues();
+    const seq = this.loadSeq;
     this.issues.set(before.map((i) => (i.id === issue.id ? ({ ...i, sprintId, rank } as Issue) : i)));
     try {
       await this.rpc.issue.moveIssue({ id: issue.id, sprintId, updateSprint: true, rank });
       this.error.set('');
     } catch (e) {
-      this.issues.set(before);
+      if (seq === this.loadSeq) this.issues.set(before); // a newer load already replaced the list
       this.error.set(errorMessage(e));
     }
   }

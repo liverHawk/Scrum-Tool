@@ -157,7 +157,7 @@ export class Board {
       this.epics.set(epics.issues);
       this.error.set('');
     } catch (e) {
-      this.error.set(errorMessage(e));
+      if (seq === this.loadSeq) this.error.set(errorMessage(e));
     }
   }
 
@@ -176,12 +176,14 @@ export class Board {
     if (statusId === issue.statusId && rank === issue.rank) return;
 
     const before = this.issues();
+    const seq = this.loadSeq;
     this.issues.set(before.map((i) => (i.id === issue.id ? ({ ...i, statusId, rank } as Issue) : i))); // optimistic
     try {
       await this.rpc.issue.moveIssue({ id: issue.id, statusId, rank });
       this.error.set('');
     } catch (e) {
-      this.issues.set(before);
+      // If a reload landed meanwhile, the list is already server-fresh; restoring the old snapshot would clobber it.
+      if (seq === this.loadSeq) this.issues.set(before);
       this.error.set(errorMessage(e));
     }
   }

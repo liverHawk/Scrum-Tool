@@ -241,6 +241,15 @@ func (s *SprintService) CompleteSprint(ctx context.Context, req *connect.Request
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, failedPrecondition("only an active sprint can be completed")
 	}
+	if target != "" {
+		var ok int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM sprints WHERE id = ? AND project_id = ? AND status = 'FUTURE'`, target, cur.ProjectId).Scan(&ok); err != nil {
+			return nil, errInternal(err)
+		}
+		if ok == 0 {
+			return nil, errInvalid("target must be a planned sprint of the same project")
+		}
+	}
 	var completed int32
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(i.story_points), 0) FROM issues i JOIN workflow_statuses st ON st.id = i.status_id
 		WHERE i.sprint_id = ? AND i.type <> 'EPIC' AND st.category = 'DONE'`, cur.Id).Scan(&completed); err != nil {
@@ -327,8 +336,13 @@ func (s *SprintService) DeleteSprint(ctx context.Context, req *connect.Request[j
 			return nil, errInternal(err)
 		}
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM sprints WHERE id = ?`, cur.Id); err != nil {
+	// Re-check inside the tx: a concurrent StartSprint must not get its sprint deleted (rollback undoes the history rows).
+	res, err := tx.Exec(ctx, `DELETE FROM sprints WHERE id = ? AND status <> 'ACTIVE'`, cur.Id)
+	if err != nil {
 		return nil, errInternal(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, failedPrecondition("complete the active sprint before deleting it")
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, errInternal(err)

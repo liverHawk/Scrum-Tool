@@ -25,8 +25,9 @@ type Deps struct {
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
 
-// historyNow is a fixed-width, nanosecond timestamp. History rows written in the same second still sort
-// deterministically (lexicographic order == time order), which burndown replay depends on.
+// historyNow is a fixed-width, nanosecond timestamp so rows written in the same second still order
+// deterministically among themselves. Rows from before this change (and seed data) are second-precision;
+// burndown parses every timestamp and re-sorts by time, so mixed formats only matter for exact ties.
 func historyNow() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z") }
 
 func errInvalid(msg string) error {
