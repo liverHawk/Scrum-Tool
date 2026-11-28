@@ -63,7 +63,11 @@ func run() error {
 	case strings.TrimSpace(os.Getenv("ALLOWED_EMAILS")) == "":
 		log.Printf("WARNING: ALLOWED_EMAILS is empty; Google sign-in is on but every account will be rejected")
 	default:
-		log.Printf("Google sign-in enabled (redirect %s)", env("GOOGLE_REDIRECT_URL", "http://localhost:4200/auth/google/callback"))
+		redirect := env("GOOGLE_REDIRECT_URL", "http://localhost:4200/auth/google/callback")
+		log.Printf("Google sign-in enabled (redirect %s)", redirect)
+		if secure && !strings.HasPrefix(redirect, "https://") {
+			log.Printf("WARNING: COOKIE_SECURE=true but GOOGLE_REDIRECT_URL is %q; set it to your public https URL or Google will reject the sign-in", redirect)
+		}
 	}
 	deps := &service.Deps{Store: store, GoogleOAuth: googleAuth != nil, SecureCookie: secure}
 	if key := os.Getenv("GEMINI_API_KEY"); key != "" {

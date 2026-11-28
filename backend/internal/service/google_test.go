@@ -190,3 +190,61 @@ func TestAllowedEmail(t *testing.T) {
 		t.Error("an empty list must deny everyone")
 	}
 }
+
+// A pre-existing (password-era) account must not keep working after the real owner links Google to it.
+func TestGoogleLinkRevokesOldSessionsAndPassword(t *testing.T) {
+	e := setupGoogle(t, []string{"owner@gmail.com"},
+		map[string]any{"sub": "sub-owner", "email": "owner@gmail.com", "email_verified": true, "name": "Owner"})
+	ctx := context.Background()
+	if _, err := e.store.Exec(ctx, `INSERT INTO users (id, email, password_hash, name, created_at) VALUES ('u1', 'owner@gmail.com', 'old-hash', 'Squatter', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	stale, _, err := auth.CreateSession(ctx, e.store, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := e.callback(t, "code=c&state="+url.QueryEscape(e.start(t)))
+	if resp.Header.Get("Location") != "/" {
+		t.Fatalf("sign-in failed: %q", resp.Header.Get("Location"))
+	}
+	var sub, hash string
+	_ = e.store.QueryRow(ctx, `SELECT google_sub, password_hash FROM users WHERE id = 'u1'`).Scan(&sub, &hash)
+	if sub != "sub-owner" || hash != "" {
+		t.Fatalf("link should set google_sub and clear the password, got sub=%q hash=%q", sub, hash)
+	}
+	u, err := auth.LookupUser(ctx, e.store, stale)
+	if err != nil || u != nil {
+		t.Fatalf("the pre-link session must be revoked, got %v %v", u, err)
+	}
+}
+
+// An email already bound to another Google account is never re-bound.
+func TestGoogleDoesNotRebindAnotherSubject(t *testing.T) {
+	e := setupGoogle(t, []string{"a@gmail.com"},
+		map[string]any{"sub": "sub-new", "email": "a@gmail.com", "email_verified": true})
+	ctx := context.Background()
+	if _, err := e.store.Exec(ctx, `INSERT INTO users (id, email, google_sub, name, created_at) VALUES ('u1', 'a@gmail.com', 'sub-old', 'Old', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	resp := e.callback(t, "code=c&state="+url.QueryEscape(e.start(t)))
+	if resp.Header.Get("Location") != "/login?error=conflict" {
+		t.Fatalf("want error=conflict, got %q", resp.Header.Get("Location"))
+	}
+	var sub string
+	_ = e.store.QueryRow(ctx, `SELECT google_sub FROM users WHERE id = 'u1'`).Scan(&sub)
+	if sub != "sub-old" {
+		t.Fatalf("google_sub was overwritten: %q", sub)
+	}
+}
+
+// Two tabs starting a sign-in must not invalidate each other.
+func TestGoogleConcurrentTabs(t *testing.T) {
+	e := setupGoogle(t, []string{"a@gmail.com"},
+		map[string]any{"sub": "s", "email": "a@gmail.com", "email_verified": true})
+	first := e.start(t)
+	_ = e.start(t) // second tab
+	resp := e.callback(t, "code=c&state="+url.QueryEscape(first))
+	if resp.Header.Get("Location") != "/" {
+		t.Fatalf("first tab's callback failed after a second login started: %q", resp.Header.Get("Location"))
+	}
+}

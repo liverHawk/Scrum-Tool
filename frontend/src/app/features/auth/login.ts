@@ -65,22 +65,31 @@ export class Login {
 
   constructor() {
     const code = inject(ActivatedRoute).snapshot.queryParamMap.get('error');
-    if (code) this.message.set(ERRORS[code] ?? ERRORS['server']);
+    if (code) {
+      this.message.set(ERRORS[code] ?? ERRORS['server']);
+      // Drop the code so a refresh doesn't keep showing a stale error.
+      void this.router.navigate([], { queryParams: { error: null }, replaceUrl: true });
+    }
     void this.init();
   }
 
   private async init(): Promise<void> {
+    // Fetch the config independently of the session check so a slow/failed restore can't leave the button stuck.
+    const config = this.rpc.auth.getAuthConfig({}).then(
+      (c) => void this.enabled.set(c.googleOauthEnabled),
+      () => {
+        // A network/server failure is not "not configured": keep the button usable and say so.
+        this.enabled.set(true);
+        this.message.set(ERRORS['server']);
+      },
+    );
     // Already signed in (e.g. opened /login again): go straight to the app.
     await this.auth.restore();
     if (this.auth.loggedIn()) {
       await this.router.navigateByUrl('/board');
       return;
     }
-    try {
-      this.enabled.set((await this.rpc.auth.getAuthConfig({})).googleOauthEnabled);
-    } catch {
-      this.enabled.set(false);
-    }
+    await config;
   }
 
   /** Full-page navigation: Google's consent screen cannot run inside an XHR. */
