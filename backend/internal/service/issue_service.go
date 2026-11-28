@@ -1,17 +1,19 @@
 package service
 
 import (
-	"connectrpc.com/connect"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"google.golang.org/protobuf/proto"
-	jirav1 "jira/backend/gen/jira/v1"
 	"log"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+
+	jirav1 "jira/backend/gen/jira/v1"
 )
 
 type IssueService struct{ *Deps }
@@ -19,8 +21,6 @@ type IssueService struct{ *Deps }
 func (s *IssueService) getIssue(ctx context.Context, id string) (*jirav1.Issue, error) {
 	return readIssue(ctx, s.Store, id)
 }
-
-// ---- List / Get -------------------------------------------------------------------
 
 func (s *IssueService) ListIssues(ctx context.Context, req *connect.Request[jirav1.ListIssuesRequest]) (*connect.Response[jirav1.ListIssuesResponse], error) {
 	m := req.Msg

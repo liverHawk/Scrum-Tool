@@ -63,8 +63,8 @@ Go サーバーと Angular クライアント間で型を完全共有するた�
 - `make dev-backend` / `make dev-frontend`: ローカル開発サーバー起動
 - `make test`: Go ユニット/統合テスト + Angular ビルド検証
 
-#### [NEW] [jira.proto](file:///home/hawkyofkn5365/jira-mock/proto/jira/v1/jira.proto)
-以下の 7 サービスとメッセージ型を定義します:
+#### [NEW] `proto/jira/v1/*.proto`
+サービスごとに 1 ファイル（`auth` / `project` / `issue` / `sprint` / `report` / `retro` / `ai`）と、共通の enum・モデルを置く `common.proto` に分けています（パッケージはすべて `jira.v1`）。以下の 7 サービスとメッセージ型を定義します:
 1. **`AuthService`**: `Register`, `Login`, `Logout`, `GetMe`, `GetAuthConfig`
 2. **`ProjectService`**: `ListProjects`, `GetProject`, `CreateProject`, `UpdateProject`, `DeleteProject`, `ListStatuses`, `CreateStatus`, `UpdateStatus`, `ReorderStatuses`, `DeleteStatus`, `ListLabels`, `CreateLabel`, `DeleteLabel`
 3. **`IssueService`**: `ListIssues`, `GetIssue`, `CreateIssue`, `UpdateIssue`, `DeleteIssue`, `MoveIssue`（ステータス・スプリント・並び順の一括更新）, `AddComment`, `DeleteComment`, `CreateIssueLink`, `DeleteIssueLink`

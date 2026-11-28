@@ -1,10 +1,12 @@
 package service_test
 
 import (
+	"testing"
+
 	"connectrpc.com/connect"
+
 	jirav1 "jira/backend/gen/jira/v1"
 	"jira/backend/gen/jira/v1/jirav1connect"
-	"testing"
 )
 
 // Dropping into the same gap over and over halves it each time; the server renumbers before ranks collide.

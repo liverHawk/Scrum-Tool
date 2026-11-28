@@ -1,11 +1,13 @@
 package service_test
 
 import (
-	"connectrpc.com/connect"
-	jirav1 "jira/backend/gen/jira/v1"
-	"jira/backend/gen/jira/v1/jirav1connect"
 	"sync"
 	"testing"
+
+	"connectrpc.com/connect"
+
+	jirav1 "jira/backend/gen/jira/v1"
+	"jira/backend/gen/jira/v1/jirav1connect"
 )
 
 func TestIssueRefValidation(t *testing.T) {

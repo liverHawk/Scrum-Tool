@@ -1,13 +1,15 @@
 package service
 
 import (
-	"connectrpc.com/connect"
 	"context"
 	"errors"
-	"github.com/google/uuid"
-	jirav1 "jira/backend/gen/jira/v1"
 	"slices"
 	"strings"
+
+	"connectrpc.com/connect"
+	"github.com/google/uuid"
+
+	jirav1 "jira/backend/gen/jira/v1"
 )
 
 // keysetPage runs query (which must end in a WHERE clause on table alias a) newest first by
@@ -108,8 +110,6 @@ func (s *IssueService) ListIssueHistory(ctx context.Context, req *connect.Reques
 	}
 	return connect.NewResponse(&jirav1.ListIssueHistoryResponse{History: list, NextPageToken: next}), nil
 }
-
-// ---- Comments ---------------------------------------------------------------------
 
 func (s *IssueService) AddComment(ctx context.Context, req *connect.Request[jirav1.AddCommentRequest]) (*connect.Response[jirav1.AddCommentResponse], error) {
 	user, err := mustUser(ctx)

@@ -1,12 +1,14 @@
 package service_test
 
 import (
-	"connectrpc.com/connect"
-	jirav1 "jira/backend/gen/jira/v1"
-	"jira/backend/gen/jira/v1/jirav1connect"
 	"strconv"
 	"sync"
 	"testing"
+
+	"connectrpc.com/connect"
+
+	jirav1 "jira/backend/gen/jira/v1"
+	"jira/backend/gen/jira/v1/jirav1connect"
 )
 
 // Issues moved by DeleteStatus / DeleteSprint must get history rows, or burndown replays a stale state.

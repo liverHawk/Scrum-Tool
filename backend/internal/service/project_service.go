@@ -1,13 +1,15 @@
 package service
 
 import (
-	"connectrpc.com/connect"
 	"context"
 	"errors"
-	"github.com/google/uuid"
-	jirav1 "jira/backend/gen/jira/v1"
 	"regexp"
 	"strings"
+
+	"connectrpc.com/connect"
+	"github.com/google/uuid"
+
+	jirav1 "jira/backend/gen/jira/v1"
 )
 
 type ProjectService struct{ *Deps }

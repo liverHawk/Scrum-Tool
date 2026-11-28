@@ -1,11 +1,13 @@
 package service
 
 import (
-	"connectrpc.com/connect"
 	"context"
-	"github.com/google/uuid"
-	jirav1 "jira/backend/gen/jira/v1"
 	"strings"
+
+	"connectrpc.com/connect"
+	"github.com/google/uuid"
+
+	jirav1 "jira/backend/gen/jira/v1"
 )
 
 func scanStatus(r scanner) (*jirav1.WorkflowStatus, error) {
@@ -17,8 +19,6 @@ func scanStatus(r scanner) (*jirav1.WorkflowStatus, error) {
 }
 
 const statusCols = `id, project_id, name, category, color, position`
-
-// ---- statuses ---------------------------------------------------------------------
 
 func (s *ProjectService) listStatuses(ctx context.Context, projectID string) ([]*jirav1.WorkflowStatus, error) {
 	rows, err := s.Store.Query(ctx, `SELECT `+statusCols+` FROM workflow_statuses WHERE project_id = ? ORDER BY position`, projectID)

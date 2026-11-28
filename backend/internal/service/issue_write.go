@@ -1,13 +1,15 @@
 package service
 
 import (
-	"connectrpc.com/connect"
 	"context"
-	"github.com/google/uuid"
-	jirav1 "jira/backend/gen/jira/v1"
-	"jira/backend/internal/db"
 	"strconv"
 	"strings"
+
+	"connectrpc.com/connect"
+	"github.com/google/uuid"
+
+	jirav1 "jira/backend/gen/jira/v1"
+	"jira/backend/internal/db"
 )
 
 func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jirav1.CreateIssueRequest]) (*connect.Response[jirav1.CreateIssueResponse], error) {
@@ -126,8 +128,6 @@ func dedupe(in []string) []string {
 	}
 	return out
 }
-
-// ---- Update -----------------------------------------------------------------------
 
 type change struct {
 	col, field, oldV, newV string

@@ -1,11 +1,13 @@
 package service
 
 import (
-	"connectrpc.com/connect"
 	"context"
+	"math"
+
+	"connectrpc.com/connect"
+
 	jirav1 "jira/backend/gen/jira/v1"
 	"jira/backend/internal/db"
-	"math"
 )
 
 // minRankGap is how close two ranks in one list may get before the list is renumbered. Clients drop an

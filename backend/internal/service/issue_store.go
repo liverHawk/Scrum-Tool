@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"database/sql"
+
 	"github.com/google/uuid"
+
 	jirav1 "jira/backend/gen/jira/v1"
 	"jira/backend/internal/db"
 )

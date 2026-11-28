@@ -1,6 +1,8 @@
 .PHONY: proto dev-backend dev-frontend test
 
 proto:
+	@# Clear old output first, so a removed or renamed .proto leaves no stale file that registers the same types twice.
+	rm -rf backend/gen/jira frontend/src/gen/jira
 	@mkdir -p backend/gen frontend/src/gen
 	protoc -I proto \
 		--go_out=backend/gen --go_opt=paths=source_relative \

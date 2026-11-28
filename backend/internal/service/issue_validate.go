@@ -4,8 +4,6 @@ import (
 	"context"
 )
 
-// ---- Create -----------------------------------------------------------------------
-
 // validateRefs checks that referenced status/sprint/epic/parent belong to the project.
 func validateRefs(ctx context.Context, s querier, projectID, statusID, sprintID, epicID, parentID, assigneeID string) error {
 	check := func(table, id, label string) error {

@@ -1,14 +1,15 @@
 package service
 
 import (
-	"connectrpc.com/connect"
 	"context"
 	"errors"
+
+	"connectrpc.com/connect"
 	"github.com/google/uuid"
+
 	jirav1 "jira/backend/gen/jira/v1"
 )
 
-// ---- Links ------------------------------------------------------------------------
 // The DB stores BLOCKS / RELATES_TO / DUPLICATES from source to target. BLOCKED_BY is a
 // view of a BLOCKS row seen from the target, and is stored by swapping the endpoints.
 

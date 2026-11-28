@@ -1,15 +1,15 @@
 package service
 
 import (
-	"connectrpc.com/connect"
 	"context"
 	"errors"
-	"github.com/google/uuid"
-	jirav1 "jira/backend/gen/jira/v1"
 	"strings"
-)
 
-// ---- labels -----------------------------------------------------------------------
+	"connectrpc.com/connect"
+	"github.com/google/uuid"
+
+	jirav1 "jira/backend/gen/jira/v1"
+)
 
 func (s *ProjectService) ListLabels(ctx context.Context, req *connect.Request[jirav1.ListLabelsRequest]) (*connect.Response[jirav1.ListLabelsResponse], error) {
 	rows, err := s.Store.Query(ctx, `SELECT id, project_id, name, color FROM labels WHERE project_id = ? ORDER BY name`, req.Msg.ProjectId)
