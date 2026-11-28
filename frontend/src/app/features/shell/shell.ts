@@ -65,9 +65,6 @@ const THEMES: { mode: ThemeMode; label: string; icon: string }[] = [
     nav a:hover { background: var(--mat-sys-surface-container); }
     nav a.active { background: var(--mat-sys-secondary-container); color: var(--mat-sys-on-secondary-container); }
     main { flex: 1; min-width: 0; overflow: auto; }
-    .load-error { display: flex; align-items: center; gap: 12px; margin: 16px 24px 0; padding: 8px 12px; border-radius: 8px;
-      background: var(--mat-sys-error-container); color: var(--mat-sys-on-error-container); font: 400 14px/20px Roboto, sans-serif; }
-    .load-error span { flex: 1; }
     @media (max-width: 899px) {
       nav { position: absolute; z-index: 5; top: 56px; bottom: 0; box-shadow: var(--mat-sys-level2); }
     }
@@ -112,9 +109,6 @@ const THEMES: { mode: ThemeMode; label: string; icon: string }[] = [
         }
       </nav>
       <main>
-        @if (projects.loadError(); as e) {
-          <div class="load-error" role="alert"><span>{{ e }}</span><button class="btn sm outline" (click)="projects.init().catch(noop)">{{ 'Retry' | t }}</button></div>
-        }
         <router-outlet />
       </main>
     </div>
@@ -132,6 +126,4 @@ export class Shell {
   protected readonly initials = computed(() =>
     (this.auth.user()?.name ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join(''),
   );
-  /** Retry failures land in projects.loadError, which the banner already shows. */
-  protected readonly noop = (): void => undefined;
 }

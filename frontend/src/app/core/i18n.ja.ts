@@ -8,7 +8,6 @@ export const JA: Record<string, string> = {
   Retrospective: 'ふりかえり',
   Settings: '設定',
   'Scrum guide': 'スクラムガイド',
-  Retry: '再試行',
   'Toggle navigation': 'ナビゲーションを開閉',
   'Project navigation': 'プロジェクトナビゲーション',
   Language: '言語',
