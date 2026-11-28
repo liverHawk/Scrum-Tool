@@ -1,8 +1,6 @@
 package service_test
 
 import (
-	"net/http"
-	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -10,26 +8,6 @@ import (
 	jirav1 "jira/backend/gen/jira/v1"
 	"jira/backend/gen/jira/v1/jirav1connect"
 )
-
-// A display-name style address must be normalised, otherwise the user could never log in with the bare email.
-func TestRegisterNormalisesEmail(t *testing.T) {
-	e := setup(t)
-	auth := jirav1connect.NewAuthServiceClient(http.DefaultClient, e.url)
-	if _, err := auth.Register(e.ctx, connect.NewRequest(&jirav1.RegisterRequest{Email: "Bob <Bob@X.com>", Password: "password123"})); err != nil {
-		t.Fatalf("register: %v", err)
-	}
-	if _, err := auth.Login(e.ctx, connect.NewRequest(&jirav1.LoginRequest{Email: "bob@x.com", Password: "password123"})); err != nil {
-		t.Fatalf("login with bare email: %v", err)
-	}
-	_, err := auth.Register(e.ctx, connect.NewRequest(&jirav1.RegisterRequest{Email: "Other <bob@x.com>", Password: "password123"}))
-	if connect.CodeOf(err) != connect.CodeAlreadyExists {
-		t.Fatalf("duplicate via display name: want AlreadyExists, got %v", err)
-	}
-	_, err = auth.Register(e.ctx, connect.NewRequest(&jirav1.RegisterRequest{Email: "long@x.com", Password: strings.Repeat("a", 73)}))
-	if connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Fatalf("73-byte password: want InvalidArgument, got %v", err)
-	}
-}
 
 // Issues moved by DeleteStatus / DeleteSprint must get history rows, or burndown replays a stale state.
 func TestBulkMovesRecordHistory(t *testing.T) {

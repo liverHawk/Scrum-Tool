@@ -180,30 +180,13 @@ message RetroItem {
 // ============================================================================
 
 service AuthService {
-  rpc Register(RegisterRequest) returns (AuthResponse);
-  rpc Login(LoginRequest) returns (AuthResponse);
   rpc Logout(LogoutRequest) returns (LogoutResponse);
   rpc GetMe(GetMeRequest) returns (GetMeResponse);
   rpc GetAuthConfig(GetAuthConfigRequest) returns (GetAuthConfigResponse);
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
 }
 
-message RegisterRequest {
-  string email = 1;
-  string password = 2;
-  string name = 3;
-}
-
-message LoginRequest {
-  string email = 1;
-  string password = 2;
-}
-
-message AuthResponse {
-  User user = 1;
-  string token = 2;
-}
-
+// Sign-in happens via the Google OAuth redirect (/auth/google/login), not an RPC.
 message LogoutRequest {}
 message LogoutResponse {}
 

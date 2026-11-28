@@ -11,6 +11,7 @@ import (
 
 	jirav1 "jira/backend/gen/jira/v1"
 	"jira/backend/gen/jira/v1/jirav1connect"
+	"jira/backend/internal/auth"
 	"jira/backend/internal/db"
 	"jira/backend/internal/service"
 )
@@ -19,6 +20,7 @@ type env struct {
 	url   string
 	token string
 	ctx   context.Context
+	store *db.Store
 }
 
 func setup(t *testing.T) *env {
@@ -35,12 +37,15 @@ func setup(t *testing.T) *env {
 	srv := httptest.NewServer(service.NewMux(&service.Deps{Store: store}))
 	t.Cleanup(srv.Close)
 	e := &env{url: srv.URL, ctx: ctx}
-	resp, err := jirav1connect.NewAuthServiceClient(srv.Client(), srv.URL).Login(ctx,
-		connect.NewRequest(&jirav1.LoginRequest{Email: "demo@example.com", Password: "password123"}))
-	if err != nil {
+	// Sign-in is Google-only, so tests start a session for the seeded demo user directly.
+	var uid string
+	if err := store.QueryRow(ctx, `SELECT id FROM users WHERE email = ?`, "demo@example.com").Scan(&uid); err != nil {
 		t.Fatal(err)
 	}
-	e.token = resp.Msg.Token
+	if e.token, _, err = auth.CreateSession(ctx, store, uid); err != nil {
+		t.Fatal(err)
+	}
+	e.store = store
 	return e
 }
 
@@ -62,10 +67,13 @@ func TestAuthRequired(t *testing.T) {
 	if connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("want Unauthenticated, got %v", err)
 	}
-	_, err = jirav1connect.NewAuthServiceClient(http.DefaultClient, e.url).Login(e.ctx,
-		connect.NewRequest(&jirav1.LoginRequest{Email: "demo@example.com", Password: "wrong"}))
+	_, err = jirav1connect.NewAuthServiceClient(http.DefaultClient, e.url).GetMe(e.ctx, connect.NewRequest(&jirav1.GetMeRequest{}))
 	if connect.CodeOf(err) != connect.CodeUnauthenticated {
-		t.Fatalf("bad password: want Unauthenticated, got %v", err)
+		t.Fatalf("GetMe without a session: want Unauthenticated, got %v", err)
+	}
+	cfg, err := jirav1connect.NewAuthServiceClient(http.DefaultClient, e.url).GetAuthConfig(e.ctx, connect.NewRequest(&jirav1.GetAuthConfigRequest{}))
+	if err != nil || cfg.Msg.GoogleOauthEnabled {
+		t.Fatalf("GetAuthConfig must be public (and Google off in tests): %v %v", err, cfg)
 	}
 }
 

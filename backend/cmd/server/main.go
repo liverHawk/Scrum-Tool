@@ -16,6 +16,7 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 
+	"jira/backend/internal/auth"
 	"jira/backend/internal/db"
 	"jira/backend/internal/service"
 )
@@ -48,11 +49,30 @@ func run() error {
 		}
 	}
 
-	deps := &service.Deps{
-		Store:        store,
-		GoogleOAuth:  false, // enabled once /auth/google handlers exist and credentials are set
-		SecureCookie: env("COOKIE_SECURE", "false") == "true",
+	secure := env("COOKIE_SECURE", "false") == "true"
+	googleAuth := auth.NewGoogle(store, auth.GoogleConfig{
+		ClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
+		ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
+		RedirectURL:  env("GOOGLE_REDIRECT_URL", "http://localhost:4200/auth/google/callback"),
+		Allowed:      strings.Split(os.Getenv("ALLOWED_EMAILS"), ","),
+		SecureCookie: secure,
+	})
+	switch {
+	case googleAuth == nil:
+		log.Printf("WARNING: GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are not set; nobody can sign in")
+	case strings.TrimSpace(os.Getenv("ALLOWED_EMAILS")) == "":
+		log.Printf("WARNING: ALLOWED_EMAILS is empty; Google sign-in is on but every account will be rejected")
+	default:
+		redirect := env("GOOGLE_REDIRECT_URL", "http://localhost:4200/auth/google/callback")
+		log.Printf("Google sign-in enabled (redirect %s)", redirect)
+		if os.Getenv("GOOGLE_REDIRECT_URL") == "" && os.Getenv("STATIC_DIR") != "" {
+			log.Printf("WARNING: serving the built app (STATIC_DIR) but GOOGLE_REDIRECT_URL is unset; the default only works behind the local dev proxy")
+		}
+		if secure && !strings.HasPrefix(redirect, "https://") {
+			log.Printf("WARNING: COOKIE_SECURE=true but GOOGLE_REDIRECT_URL is %q; set it to your public https URL or Google will reject the sign-in", redirect)
+		}
 	}
+	deps := &service.Deps{Store: store, GoogleOAuth: googleAuth != nil, SecureCookie: secure}
 	if key := os.Getenv("GEMINI_API_KEY"); key != "" {
 		g, err := service.NewGemini(ctx, key, os.Getenv("GEMINI_MODEL"))
 		if err != nil {
@@ -65,6 +85,9 @@ func run() error {
 	}
 
 	mux := service.NewMux(deps)
+	if googleAuth != nil {
+		googleAuth.Routes(mux)
+	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	if dir := os.Getenv("STATIC_DIR"); dir != "" {
 		mux.Handle("/", spaHandler(dir))

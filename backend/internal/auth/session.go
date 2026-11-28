@@ -120,8 +120,6 @@ func LookupUser(ctx context.Context, s *db.Store, token string) (*jirav1.User, e
 
 // publicProcedures are callable without a session.
 var publicProcedures = map[string]bool{
-	jirav1connect.AuthServiceRegisterProcedure:      true,
-	jirav1connect.AuthServiceLoginProcedure:         true,
 	jirav1connect.AuthServiceGetAuthConfigProcedure: true,
 }
 
