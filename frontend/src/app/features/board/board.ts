@@ -5,7 +5,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { Issue, IssuePriority, IssueType } from '../../../gen/jira/v1/jira_pb';
 import { issueSearch } from '../../core/semantic-search';
 import { ProjectStore } from '../../core/project.store';
-import { rankAt } from '../../core/rank';
+import { rankAmong } from '../../core/rank';
 import { Rpc, errorMessage } from '../../core/rpc.service';
 import { ISSUE_TYPES, PRIORITIES, PRIORITY_META, TYPE_META } from '../../core/ui';
 import { IssueCard } from '../issue-detail/issue-card';
@@ -176,8 +176,12 @@ export class Board {
     const issue = ev.item.data as Issue;
     const statusId = ev.container.data;
     // Ranks of the target column as displayed, minus the dragged card.
-    const ranks = (this.columns().get(statusId) ?? []).filter((i) => i.id !== issue.id).map((i) => i.rank);
-    const rank = rankAt(ranks, ev.currentIndex);
+    const shown = (this.columns().get(statusId) ?? []).filter((i) => i.id !== issue.id).map((i) => i.rank);
+    const all = this.issues()
+      .filter((i) => i.type !== IssueType.EPIC && i.id !== issue.id && i.statusId === statusId)
+      .map((i) => i.rank)
+      .sort((x, y) => x - y);
+    const rank = rankAmong(all, shown, ev.currentIndex);
     if (statusId === issue.statusId && rank === issue.rank) return;
 
     const before = this.issues();

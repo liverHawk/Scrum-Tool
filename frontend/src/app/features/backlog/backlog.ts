@@ -6,7 +6,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { Issue, IssueType, Sprint, SprintStatus, StatusCategory } from '../../../gen/jira/v1/jira_pb';
 import { issueSearch } from '../../core/semantic-search';
 import { ProjectStore } from '../../core/project.store';
-import { rankAt } from '../../core/rank';
+import { rankAmong } from '../../core/rank';
 import { Rpc, errorMessage } from '../../core/rpc.service';
 import { IssueCard } from '../issue-detail/issue-card';
 import { IssueDialogs } from '../issue-detail/issue-dialogs';
@@ -221,8 +221,13 @@ export class Backlog {
     const issue = ev.item.data as Issue;
     const target = ev.container.data;
     const sprintId = target === BACKLOG ? '' : target;
-    const ranks = (this.lists().get(target) ?? []).filter((i) => i.id !== issue.id).map((i) => i.rank);
-    const rank = rankAt(ranks, ev.currentIndex);
+    // Neighbours come from what is shown, but the rank must fit among every issue in the target list.
+    const shown = (this.lists().get(target) ?? []).filter((i) => i.id !== issue.id).map((i) => i.rank);
+    const all = this.issues()
+      .filter((i) => i.type !== IssueType.EPIC && i.id !== issue.id && (i.sprintId || BACKLOG) === target)
+      .map((i) => i.rank)
+      .sort((x, y) => x - y);
+    const rank = rankAmong(all, shown, ev.currentIndex);
     if (sprintId === issue.sprintId && rank === issue.rank) return;
 
     const before = this.issues();

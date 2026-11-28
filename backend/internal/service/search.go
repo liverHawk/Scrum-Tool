@@ -127,14 +127,14 @@ func (s *Search) remove(ctx context.Context, id string) error {
 func (s *Search) query(ctx context.Context, q, projectID string) ([]string, error) {
 	body := map[string]any{"query": q, "pageSize": searchPageSize}
 	// Scope to the project in the index so other projects' issues don't fill the page. IDs are UUIDs, but
-	// quote defensively. If the data store schema doesn't allow filtering yet (HTTP 400), retry unfiltered;
+	// quote defensively. If the data store schema doesn't allow filtering yet (a 400 that mentions the filter), retry unfiltered;
 	// the SQL project filter in SearchIssues still keeps results correct. Other failures (auth, quota,
 	// timeouts) are not retried, so they don't double the latency.
 	body["filter"] = fmt.Sprintf("project_id: ANY(%q)", projectID)
 	out, err := s.do(ctx, http.MethodPost, "/servingConfigs/default_search:search", body)
 	if err != nil {
 		var ae *apiError
-		if !errors.As(err, &ae) || ae.status != http.StatusBadRequest {
+		if !errors.As(err, &ae) || ae.status != http.StatusBadRequest || !strings.Contains(strings.ToLower(ae.msg), "filter") {
 			return nil, err
 		}
 		log.Printf("semantic search: filtered query failed, retrying unfiltered: %v", err)
@@ -218,14 +218,14 @@ func (d *Deps) syncOne(id string) {
 	}
 	d.syncRetries[id]++
 	n := d.syncRetries[id]
-	if n >= 3 {
-		delete(d.syncRetries, id)
-		log.Printf("search sync %s: giving up: %v", id, err)
-		return
+	// Keep retrying with a capped backoff: with the startup reindex off, giving up would leave the index
+	// stale until someone edits the issue again.
+	delay := time.Duration(n) * 5 * time.Second
+	if delay > 5*time.Minute {
+		delay = 5 * time.Minute
 	}
-	// Retry later without holding up the rest of the queue.
-	log.Printf("search sync %s: attempt %d failed, will retry: %v", id, n, err)
-	time.AfterFunc(time.Duration(n)*5*time.Second, func() { d.SyncIssue(id) })
+	log.Printf("search sync %s: attempt %d failed, retrying in %s: %v", id, n, delay, err)
+	time.AfterFunc(delay, func() { d.SyncIssue(id) })
 }
 
 // SyncIssue queues a re-index of one issue. The worker re-reads the DB, so an issue that no longer exists
