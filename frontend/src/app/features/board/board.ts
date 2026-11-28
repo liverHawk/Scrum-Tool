@@ -38,10 +38,6 @@ function plainMatch(i: Issue, q: string): boolean {
     .filters select { appearance: none; min-width: 112px; max-width: 200px; padding: 0 32px 0 12px; cursor: pointer; }
     .filters input:focus-visible, .filters select:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: -1px; }
 
-    .related { margin-top: 8px; }
-    .related h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font: 600 15px/20px Roboto, sans-serif; }
-    .related .chip { padding: 2px 8px; border-radius: 9999px; font: 500 11px/16px Roboto, sans-serif; background: var(--mat-sys-surface-container-highest); color: var(--mat-sys-on-surface-variant); }
-    .rel-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(216px, 1fr)); gap: 12px; }
     .cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(216px, 1fr); gap: 16px; align-items: start; overflow-x: auto; padding-bottom: 16px; }
     .col { display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; min-height: 384px; padding: 12px; border-radius: 12px; background: var(--mat-sys-surface-container); }
     .col header { display: flex; align-items: center; gap: 8px; padding: 0 4px; }
@@ -96,7 +92,7 @@ function plainMatch(i: Issue, q: string): boolean {
               </header>
               <div class="list" cdkDropList [id]="st.id" [cdkDropListData]="st.id" (cdkDropListDropped)="drop($event)">
                 @for (i of columns().get(st.id) ?? []; track i.id) {
-                  <app-issue-card cdkDrag [cdkDragData]="i" [issue]="i" [epics]="epicMap()" (click)="open(i)" (keydown.enter)="open(i)">
+                  <app-issue-card cdkDrag [cdkDragData]="i" [issue]="i" [epics]="epicMap()" [related]="relatedIds().has(i.id)" (click)="open(i)" (keydown.enter)="open(i)">
                     <div *cdkDragPlaceholder class="drop-zone">{{ 'Drop to move to {name}' | t: { name: st.name } }}</div>
                   </app-issue-card>
                 }
@@ -104,16 +100,6 @@ function plainMatch(i: Issue, q: string): boolean {
             </section>
           }
         </div>
-        @if (related().length) {
-          <section class="related" [attr.aria-label]="'Related' | t">
-            <h2>{{ 'Related' | t }}<span class="chip">{{ related().length }}</span></h2>
-            <div class="rel-list">
-              @for (i of related(); track i.id) {
-                <app-issue-card [issue]="i" [epics]="epicMap()" (click)="open(i)" (keydown.enter)="open(i)" />
-              }
-            </div>
-          </section>
-        }
       }
     </div>
   `,
@@ -141,13 +127,14 @@ export class Board {
   /** Filtered issues grouped by status, each column ordered by rank. */
   protected readonly columns = computed(() => {
     const q = this.search().trim().toLowerCase();
+    const sem = this.relatedIds();
     const map = new Map<string, Issue[]>();
     for (const i of this.issues()) {
       if (i.type === IssueType.EPIC) continue;
       if (this.type() && i.type !== this.type()) continue;
       if (this.priority() && i.priority !== (this.priority() as IssuePriority)) continue;
       if (this.epic() && i.epicId !== this.epic()) continue;
-      if (q && !plainMatch(i, q)) continue;
+      if (q && !plainMatch(i, q) && !sem.has(i.id)) continue;
       (map.get(i.statusId) ?? map.set(i.statusId, []).get(i.statusId)!).push(i);
     }
     for (const l of map.values()) l.sort((a, b) => a.rank - b.rank);
@@ -156,21 +143,11 @@ export class Board {
 
   private readonly semantic = semanticMatches(() => this.search());
 
-  /** Semantic matches on this board that the plain filter did not already show, best match first. */
-  protected readonly related = computed(() => {
+  /** Ids shown only because semantic search matched them (the plain filter did not). */
+  protected readonly relatedIds = computed(() => {
     const q = this.search().trim().toLowerCase();
-    if (!q) return [];
-    const onBoard = new Map(this.issues().map((i) => [i.id, i]));
-    const out: Issue[] = [];
-    for (const m of this.semantic()) {
-      const i = onBoard.get(m.id);
-      if (!i || i.type === IssueType.EPIC || plainMatch(i, q)) continue;
-      if (this.type() && i.type !== this.type()) continue;
-      if (this.priority() && i.priority !== (this.priority() as IssuePriority)) continue;
-      if (this.epic() && i.epicId !== this.epic()) continue;
-      out.push(i);
-    }
-    return out;
+    if (!q) return new Set<string>();
+    return new Set(this.semantic().filter((m) => !plainMatch(m, q)).map((m) => m.id));
   });
 
   constructor() {

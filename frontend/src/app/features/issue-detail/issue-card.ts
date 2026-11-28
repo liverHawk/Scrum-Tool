@@ -18,6 +18,7 @@ import { PRIORITY_META, TYPE_META } from '../../core/ui';
     mat-icon { font-size: 16px; width: 16px; height: 16px; flex: none; }
     .tag { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 2px 8px; border-radius: 4px;
       font: 500 11px/16px Roboto, sans-serif; letter-spacing: .3px; }
+    .rel { align-self: flex-start; background: var(--mat-sys-tertiary-container); color: var(--mat-sys-on-tertiary-container); }
     .tag > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .epic { align-self: flex-start; background: color-mix(in srgb, #7c3aed 10%, transparent); }
     .epic mat-icon { font-size: 13px; width: 13px; height: 13px; color: #7c3aed; }
@@ -45,6 +46,7 @@ import { PRIORITY_META, TYPE_META } from '../../core/ui';
         <span class="key">{{ issue().key }}</span>
         <p class="title">{{ issue().title }}</p>
         <div class="meta">
+          @if (related()) { <span class="tag rel">{{ 'Related' | t }}</span> }
           @if (epic(); as e) {
             <span class="tag epic" [title]="e.title"><mat-icon>bolt</mat-icon><span>{{ e.title }}</span></span>
           }
@@ -62,6 +64,7 @@ import { PRIORITY_META, TYPE_META } from '../../core/ui';
     } @else {
     <div class="card" tabindex="0" [attr.aria-label]="issue().key + ' ' + issue().title">
       <p class="title">{{ issue().title }}</p>
+      @if (related()) { <span class="tag rel">{{ 'Related' | t }}</span> }
       @if (epic(); as e) {
         <span class="tag epic" [title]="e.title"><mat-icon>bolt</mat-icon><span>{{ e.title }}</span></span>
       }
@@ -98,6 +101,8 @@ export class IssueCard {
   readonly variant = input<'card' | 'row'>('card');
   /** Optional lookup so the card can show the parent epic's title. */
   readonly epics = input<Map<string, Issue>>(new Map());
+  /** Marks a card that is only here because semantic search found it, not the plain text filter. */
+  readonly related = input(false);
 
   private readonly projects = inject(ProjectStore);
   protected readonly type = computed(() => TYPE_META[this.issue().type]);

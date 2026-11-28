@@ -115,7 +115,7 @@ function plainMatch(i: Issue, q: string): boolean {
               @if (s.goal) { <p class="goal muted">{{ s.goal }}</p> }
               <div class="list" cdkDropList [id]="s.id" [cdkDropListData]="s.id" (cdkDropListDropped)="drop($event)">
                 @for (i of lists().get(s.id) ?? []; track i.id) {
-                  <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" (click)="open(i)" (keydown.enter)="open(i)">
+                  <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" [related]="relatedIds().has(i.id)" (click)="open(i)" (keydown.enter)="open(i)">
                     <div *cdkDragPlaceholder class="drop-zone"></div>
                   </app-issue-card>
                 } @empty { <p class="empty muted">{{ 'Drag issues here to plan this sprint.' | t }}</p> }
@@ -126,7 +126,7 @@ function plainMatch(i: Issue, q: string): boolean {
             <header><h2>{{ 'Backlog' | t }}</h2><span class="chip pts">{{ '{n} pts' | t: { n: points(backlogId) } }}</span></header>
             <div class="list" cdkDropList [id]="backlogId" [cdkDropListData]="backlogId" (cdkDropListDropped)="drop($event)">
               @for (i of lists().get(backlogId) ?? []; track i.id) {
-                <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" (click)="open(i)" (keydown.enter)="open(i)">
+                <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" [related]="relatedIds().has(i.id)" (click)="open(i)" (keydown.enter)="open(i)">
                   <div *cdkDragPlaceholder class="drop-zone"></div>
                 </app-issue-card>
               } @empty { <p class="empty muted">{{ 'The backlog is empty.' | t }}</p> }
@@ -137,16 +137,6 @@ function plainMatch(i: Issue, q: string): boolean {
               <button class="btn outline" (click)="createFull()">{{ 'More…' | t }}</button>
             </div>
           </section>
-          @if (related().length) {
-            <section class="box panel" [attr.aria-label]="'Related' | t">
-              <header><h2>{{ 'Related' | t }}</h2><span class="chip">{{ related().length }}</span></header>
-              <div class="list">
-                @for (i of related(); track i.id) {
-                  <app-issue-card variant="row" [issue]="i" [epics]="epicMap()" (click)="open(i)" (keydown.enter)="open(i)" />
-                }
-              </div>
-            </section>
-          }
         </main>
       </div>
     </div>
@@ -175,10 +165,11 @@ export class Backlog {
   /** Non-epic issues grouped by sprint id (or 'backlog'), filtered by the selected epic, ordered by rank. */
   protected readonly lists = computed(() => {
     const q = this.search().trim().toLowerCase();
+    const sem = this.relatedIds();
     const map = new Map<string, Issue[]>();
     for (const i of this.issues()) {
       if (i.type === IssueType.EPIC || (this.epic() && i.epicId !== this.epic())) continue;
-      if (q && !plainMatch(i, q)) continue;
+      if (q && !plainMatch(i, q) && !sem.has(i.id)) continue;
       const key = i.sprintId || BACKLOG;
       (map.get(key) ?? map.set(key, []).get(key)!).push(i);
     }
@@ -186,19 +177,11 @@ export class Backlog {
     return map;
   });
 
-  /** Semantic matches the plain filter did not already show, best match first. */
-  protected readonly related = computed(() => {
+  /** Ids shown only because semantic search matched them (the plain filter did not). */
+  protected readonly relatedIds = computed(() => {
     const q = this.search().trim().toLowerCase();
-    if (!q) return [];
-    const known = new Map(this.issues().map((i) => [i.id, i]));
-    const out: Issue[] = [];
-    for (const m of this.semantic()) {
-      const i = known.get(m.id);
-      if (!i || i.type === IssueType.EPIC || plainMatch(i, q)) continue;
-      if (this.epic() && i.epicId !== this.epic()) continue;
-      out.push(i);
-    }
-    return out;
+    if (!q) return new Set<string>();
+    return new Set(this.semantic().filter((m) => !plainMatch(m, q)).map((m) => m.id));
   });
 
   constructor() {
