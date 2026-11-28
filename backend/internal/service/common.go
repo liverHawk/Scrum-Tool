@@ -21,6 +21,7 @@ type Deps struct {
 	GoogleOAuth  bool
 	SecureCookie bool
 	Gemini       *Gemini // nil when GEMINI_API_KEY is unset
+	Search       *Search // nil when VERTEX_SEARCH_* is unset
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }

@@ -84,6 +84,18 @@ func run() error {
 		log.Printf("Gemini disabled: GEMINI_API_KEY is not set")
 	}
 
+	if proj, ds := os.Getenv("VERTEX_SEARCH_PROJECT"), os.Getenv("VERTEX_SEARCH_DATASTORE"); proj != "" && ds != "" {
+		se, err := service.NewSearch(ctx, proj, os.Getenv("VERTEX_SEARCH_LOCATION"), ds)
+		if err != nil {
+			log.Printf("Semantic search disabled: %v", err)
+		} else {
+			deps.Search = se
+			log.Printf("Semantic search enabled (project %s, data store %s)", proj, ds)
+			go deps.ReindexAll(ctx)
+		}
+	} else {
+		log.Printf("Semantic search disabled: VERTEX_SEARCH_PROJECT / VERTEX_SEARCH_DATASTORE are not set")
+	}
 	mux := service.NewMux(deps)
 	if googleAuth != nil {
 		googleAuth.Routes(mux)

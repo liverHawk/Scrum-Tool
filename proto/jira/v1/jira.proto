@@ -328,12 +328,22 @@ message DeleteLabelResponse {}
 // IssueService
 // ============================================================================
 
+message SearchIssuesRequest {
+  string project_id = 1;
+  string query = 2;
+}
+message SearchIssuesResponse {
+  repeated Issue issues = 1;
+}
+
 service IssueService {
   rpc ListIssues(ListIssuesRequest) returns (ListIssuesResponse);
   rpc GetIssue(GetIssueRequest) returns (GetIssueResponse);
   rpc CreateIssue(CreateIssueRequest) returns (CreateIssueResponse);
   rpc UpdateIssue(UpdateIssueRequest) returns (UpdateIssueResponse);
   rpc DeleteIssue(DeleteIssueRequest) returns (DeleteIssueResponse);
+  // Semantic search (Vertex AI Search). FailedPrecondition when not configured.
+  rpc SearchIssues(SearchIssuesRequest) returns (SearchIssuesResponse);
   rpc MoveIssue(MoveIssueRequest) returns (MoveIssueResponse);
   rpc AddComment(AddCommentRequest) returns (AddCommentResponse);
   rpc DeleteComment(DeleteCommentRequest) returns (DeleteCommentResponse);
@@ -641,6 +651,7 @@ message GetAiStatusRequest {}
 message GetAiStatusResponse {
   bool enabled = 1;
   string model = 2;
+  bool search_enabled = 3;
 }
 
 message BreakdownStoryRequest {

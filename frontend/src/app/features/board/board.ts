@@ -121,20 +121,47 @@ export class Board {
   /** Filtered issues grouped by status, each column ordered by rank. */
   protected readonly columns = computed(() => {
     const q = this.search().trim().toLowerCase();
+    const sem = this.semanticIds();
     const map = new Map<string, Issue[]>();
     for (const i of this.issues()) {
       if (i.type === IssueType.EPIC) continue;
       if (this.type() && i.type !== this.type()) continue;
       if (this.priority() && i.priority !== (this.priority() as IssuePriority)) continue;
       if (this.epic() && i.epicId !== this.epic()) continue;
-      if (q && !i.title.toLowerCase().includes(q) && !i.key.toLowerCase().includes(q)) continue;
+      if (q && !i.title.toLowerCase().includes(q) && !i.key.toLowerCase().includes(q) && !sem.has(i.id)) continue;
       (map.get(i.statusId) ?? map.set(i.statusId, []).get(i.statusId)!).push(i);
     }
     for (const l of map.values()) l.sort((a, b) => a.rank - b.rank);
     return map;
   });
 
+  /** Issue ids the semantic index matched for the current search text (empty when search is off). */
+  private readonly semanticIds = signal<Set<string>>(new Set());
+  private searchEnabled: boolean | null = null;
+  private semTimer?: ReturnType<typeof setTimeout>;
+  private semSeq = 0;
+
+  private scheduleSemantic(q: string, projectId: string | undefined): void {
+    clearTimeout(this.semTimer);
+    const seq = ++this.semSeq;
+    if (!q || !projectId) {
+      this.semanticIds.set(new Set());
+      return;
+    }
+    this.semTimer = setTimeout(async () => {
+      try {
+        this.searchEnabled ??= (await this.rpc.ai.getAiStatus({})).searchEnabled;
+        if (!this.searchEnabled) return;
+        const res = await this.rpc.issue.searchIssues({ projectId, query: q });
+        if (seq === this.semSeq) this.semanticIds.set(new Set(res.issues.map((i) => i.id)));
+      } catch {
+        // Semantic search is a bonus on top of the plain filter; ignore failures.
+      }
+    }, 400);
+  }
+
   constructor() {
+    effect(() => this.scheduleSemantic(this.search().trim(), this.store.current()?.id));
     effect(() => {
       const s = this.sprint();
       const p = this.store.current();

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -343,6 +344,7 @@ func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jir
 	if err != nil {
 		return nil, err
 	}
+	s.SyncIssue(is.Id)
 	return connect.NewResponse(&jirav1.CreateIssueResponse{Issue: is}), nil
 }
 
@@ -497,6 +499,7 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 	if err != nil {
 		return nil, err
 	}
+	s.SyncIssue(is.Id)
 	return connect.NewResponse(&jirav1.UpdateIssueResponse{Issue: is}), nil
 }
 
@@ -508,6 +511,7 @@ func (s *IssueService) DeleteIssue(ctx context.Context, req *connect.Request[jir
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, errNotFound("issue")
 	}
+	s.RemoveIssueFromIndex(req.Msg.Id)
 	return connect.NewResponse(&jirav1.DeleteIssueResponse{}), nil
 }
 
@@ -587,6 +591,7 @@ func (s *IssueService) AddComment(ctx context.Context, req *connect.Request[jira
 		c.Id, c.IssueId, c.AuthorId, c.Body, c.CreatedAt); err != nil {
 		return nil, errInternal(err)
 	}
+	s.SyncIssue(c.IssueId)
 	return connect.NewResponse(&jirav1.AddCommentResponse{Comment: c}), nil
 }
 
@@ -595,8 +600,8 @@ func (s *IssueService) DeleteComment(ctx context.Context, req *connect.Request[j
 	if err != nil {
 		return nil, err
 	}
-	var author string
-	if err := s.Store.QueryRow(ctx, `SELECT author_id FROM comments WHERE id = ?`, req.Msg.Id).Scan(&author); err != nil {
+	var author, issueID string
+	if err := s.Store.QueryRow(ctx, `SELECT author_id, issue_id FROM comments WHERE id = ?`, req.Msg.Id).Scan(&author, &issueID); err != nil {
 		if isNoRows(err) {
 			return nil, errNotFound("comment")
 		}
@@ -608,6 +613,7 @@ func (s *IssueService) DeleteComment(ctx context.Context, req *connect.Request[j
 	if _, err := s.Store.Exec(ctx, `DELETE FROM comments WHERE id = ?`, req.Msg.Id); err != nil {
 		return nil, errInternal(err)
 	}
+	s.SyncIssue(issueID)
 	return connect.NewResponse(&jirav1.DeleteCommentResponse{}), nil
 }
 
@@ -718,4 +724,43 @@ func (s *IssueService) DeleteIssueLink(ctx context.Context, req *connect.Request
 		return nil, errNotFound("link")
 	}
 	return connect.NewResponse(&jirav1.DeleteIssueLinkResponse{}), nil
+}
+
+// SearchIssues runs a semantic query against Vertex AI Search and returns the matching issues of one
+// project, best match first. The index only supplies ranking; issue data always comes from the DB.
+func (s *IssueService) SearchIssues(ctx context.Context, req *connect.Request[jirav1.SearchIssuesRequest]) (*connect.Response[jirav1.SearchIssuesResponse], error) {
+	if s.Search == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("semantic search is not configured: set VERTEX_SEARCH_PROJECT and VERTEX_SEARCH_DATASTORE"))
+	}
+	q := strings.TrimSpace(req.Msg.Query)
+	if req.Msg.ProjectId == "" || q == "" {
+		return nil, errInvalid("project_id and query are required")
+	}
+	ids, err := s.Search.query(ctx, q)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("search failed: %w", err))
+	}
+	out := &jirav1.SearchIssuesResponse{}
+	if len(ids) == 0 {
+		return connect.NewResponse(out), nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := []any{req.Msg.ProjectId}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	list, err := queryIssues(ctx, s.Store, `WHERE i.project_id = ? AND i.id IN (`+marks+`)`, args...)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	byID := make(map[string]*jirav1.Issue, len(list))
+	for _, is := range list {
+		byID[is.Id] = is
+	}
+	for _, id := range ids {
+		if is, ok := byID[id]; ok {
+			out.Issues = append(out.Issues, is)
+		}
+	}
+	return connect.NewResponse(out), nil
 }
