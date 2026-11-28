@@ -1,3 +1,4 @@
+import { Issue } from '../../gen/jira/v1/jira_pb';
 import { Signal, effect, inject, signal } from '@angular/core';
 import { ProjectStore } from './project.store';
 import { Rpc } from './rpc.service';
@@ -12,14 +13,14 @@ function searchEnabled(rpc: Rpc): Promise<boolean> {
 }
 
 /**
- * Ids of issues the semantic index matches for `query` (debounced). Stays empty when the query is
+ * Issues the semantic index matches for `query` (debounced). Stays empty when the query is
  * blank, search is not configured on the server, or a request fails: it only ever adds matches on top
  * of a screen's plain filter. Call from an injection context (a field initializer or constructor).
  */
-export function semanticMatches(query: () => string): Signal<Set<string>> {
+export function semanticMatches(query: () => string): Signal<Issue[]> {
   const rpc = inject(Rpc);
   const store = inject(ProjectStore);
-  const ids = signal<Set<string>>(new Set());
+  const found = signal<Issue[]>([]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
 
@@ -29,20 +30,20 @@ export function semanticMatches(query: () => string): Signal<Set<string>> {
     const mine = ++seq;
     // Skip one-character queries: they cost a paid call and the plain filter already handles them.
     if (q.length < 2 || !projectId) {
-      ids.set(new Set());
+      found.set([]);
       return;
     }
     timer = setTimeout(async () => {
       try {
         if (!(await searchEnabled(rpc))) return;
         const res = await rpc.issue.searchIssues({ projectId, query: q });
-        if (mine === seq) ids.set(new Set(res.issues.map((i) => i.id)));
+        if (mine === seq) found.set(res.issues);
       } catch {
         // A bonus on top of the plain filter; drop stale matches instead of surfacing the error.
-        if (mine === seq) ids.set(new Set());
+        if (mine === seq) found.set([]);
       }
     }, 500);
     onCleanup(() => clearTimeout(timer));
   });
-  return ids;
+  return found;
 }

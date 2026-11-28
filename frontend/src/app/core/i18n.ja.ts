@@ -35,6 +35,7 @@ export const JA: Record<string, string> = {
   'There is no active sprint. Start one from the Backlog.': 'アクティブなスプリントがありません。バックログから開始してください。',
   'Create issue': '課題を作成',
   Search: '検索',
+  Related: '関連',
   Type: '種別',
   Priority: '優先度',
   Epic: 'エピック',
