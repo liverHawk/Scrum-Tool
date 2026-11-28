@@ -54,7 +54,8 @@ func (s *ReportService) GetBurndownReport(ctx context.Context, req *connect.Requ
 		for start := 0; start < len(ids); start += 500 {
 			part := ids[start:min(start+500, len(ids))]
 			hr, err := s.Store.Query(ctx, `SELECT issue_id, field, old_value, new_value, created_at FROM issue_history
-				WHERE field IN ('sprint_id', 'status_id', 'story_points') AND issue_id IN (`+placeholders(len(part))+`)`, strsToAny(part)...)
+				WHERE field IN ('sprint_id', 'status_id', 'story_points') AND issue_id IN (`+placeholders(len(part))+`)
+				ORDER BY created_at`, strsToAny(part)...)
 			if err != nil {
 				return nil, errInternal(err)
 			}

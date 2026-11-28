@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/mail"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -14,6 +15,11 @@ import (
 )
 
 type AuthService struct{ *Deps }
+
+var dummyHash = sync.OnceValue(func() string {
+	h, _ := auth.HashPassword("not-a-real-password")
+	return h
+})
 
 func (s *AuthService) userResponse(ctx context.Context, u *jirav1.User) (*connect.Response[jirav1.AuthResponse], error) {
 	token, expires, err := auth.CreateSession(ctx, s.Store, u.Id)
@@ -28,9 +34,11 @@ func (s *AuthService) userResponse(ctx context.Context, u *jirav1.User) (*connec
 func (s *AuthService) Register(ctx context.Context, req *connect.Request[jirav1.RegisterRequest]) (*connect.Response[jirav1.AuthResponse], error) {
 	email := strings.ToLower(strings.TrimSpace(req.Msg.Email))
 	name := strings.TrimSpace(req.Msg.Name)
-	if _, err := mail.ParseAddress(email); err != nil {
+	addr, err := mail.ParseAddress(email)
+	if err != nil {
 		return nil, errInvalid("invalid email address")
 	}
+	email = strings.ToLower(addr.Address) // "Bob <bob@x.com>" is stored as bob@x.com
 	if len(req.Msg.Password) < 8 {
 		return nil, errInvalid("password must be at least 8 characters")
 	}
@@ -68,6 +76,7 @@ func (s *AuthService) Login(ctx context.Context, req *connect.Request[jirav1.Log
 	bad := connect.NewError(connect.CodeUnauthenticated, errors.New("invalid email or password"))
 	if err != nil {
 		if isNoRows(err) {
+			auth.CheckPassword(dummyHash(), req.Msg.Password) // keep timing close to the wrong-password path
 			return nil, bad
 		}
 		return nil, errInternal(err)

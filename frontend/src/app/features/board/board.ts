@@ -142,12 +142,17 @@ export class Board {
     });
   }
 
+  /** Bumped per load so a slow, older response never overwrites a newer sprint's cards. */
+  private loadSeq = 0;
+
   private async load(projectId: string, sprintId: string): Promise<void> {
+    const seq = ++this.loadSeq;
     try {
       const [inSprint, epics] = await Promise.all([
         this.rpc.issue.listIssues({ projectId, sprintId }),
         this.rpc.issue.listIssues({ projectId, type: IssueType.EPIC }),
       ]);
+      if (seq !== this.loadSeq) return;
       this.issues.set(inSprint.issues);
       this.epics.set(epics.issues);
       this.error.set('');

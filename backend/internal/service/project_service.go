@@ -286,6 +286,10 @@ func (s *ProjectService) ReorderStatuses(ctx context.Context, req *connect.Reque
 }
 
 func (s *ProjectService) DeleteStatus(ctx context.Context, req *connect.Request[jirav1.DeleteStatusRequest]) (*connect.Response[jirav1.DeleteStatusResponse], error) {
+	user, err := mustUser(ctx)
+	if err != nil {
+		return nil, err
+	}
 	st, err := scanStatus(s.Store.QueryRow(ctx, `SELECT `+statusCols+` FROM workflow_statuses WHERE id = ?`, req.Msg.Id))
 	if err != nil {
 		if isNoRows(err) {
@@ -321,8 +325,31 @@ func (s *ProjectService) DeleteStatus(ctx context.Context, req *connect.Request[
 		if ok == 0 {
 			return nil, errInvalid("fallback status must belong to the same project")
 		}
+		// Moved issues need status history, or burndown keeps replaying their old status.
+		moved, err := tx.Query(ctx, `SELECT id FROM issues WHERE status_id = ?`, st.Id)
+		if err != nil {
+			return nil, errInternal(err)
+		}
+		var ids []string
+		for moved.Next() {
+			var id string
+			if err := moved.Scan(&id); err != nil {
+				moved.Close()
+				return nil, errInternal(err)
+			}
+			ids = append(ids, id)
+		}
+		moved.Close()
+		if err := moved.Err(); err != nil {
+			return nil, errInternal(err)
+		}
 		if _, err := tx.Exec(ctx, `UPDATE issues SET status_id = ?, updated_at = ? WHERE status_id = ?`, fb, now(), st.Id); err != nil {
 			return nil, errInternal(err)
+		}
+		for _, id := range ids {
+			if err := recordHistory(ctx, tx, id, user.Id, "status_id", st.Id, fb); err != nil {
+				return nil, errInternal(err)
+			}
 		}
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM workflow_statuses WHERE id = ?`, st.Id); err != nil {

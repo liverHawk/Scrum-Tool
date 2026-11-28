@@ -119,7 +119,7 @@ func (s *IssueService) getIssue(ctx context.Context, id string) (*jirav1.Issue, 
 func recordHistory(ctx context.Context, tx *db.Tx, issueID, actorID, field, oldV, newV string) error {
 	_, err := tx.Exec(ctx,
 		`INSERT INTO issue_history (id, issue_id, actor_id, field, old_value, new_value, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		uuid.NewString(), issueID, nullStr(actorID), field, oldV, newV, now())
+		uuid.NewString(), issueID, nullStr(actorID), field, oldV, newV, historyNow())
 	return err
 }
 
@@ -216,7 +216,7 @@ func (s *IssueService) GetIssue(ctx context.Context, req *connect.Request[jirav1
 // ---- Create -----------------------------------------------------------------------
 
 // validateRefs checks that referenced status/sprint/epic/parent belong to the project.
-func validateRefs(ctx context.Context, s *db.Store, projectID, statusID, sprintID, epicID, parentID string) error {
+func validateRefs(ctx context.Context, s *db.Store, projectID, statusID, sprintID, epicID, parentID, assigneeID string) error {
 	check := func(table, id, label string) error {
 		if id == "" {
 			return nil
@@ -238,6 +238,24 @@ func validateRefs(ctx context.Context, s *db.Store, projectID, statusID, sprintI
 	}
 	if err := check("issues", epicID, "epic"); err != nil {
 		return err
+	}
+	if epicID != "" {
+		var n int
+		if err := s.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE id = ? AND type = 'EPIC'`, epicID).Scan(&n); err != nil {
+			return errInternal(err)
+		}
+		if n == 0 {
+			return errInvalid("epic must be an issue of type Epic")
+		}
+	}
+	if assigneeID != "" {
+		var n int
+		if err := s.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE id = ?`, assigneeID).Scan(&n); err != nil {
+			return errInternal(err)
+		}
+		if n == 0 {
+			return errInvalid("assignee does not exist")
+		}
 	}
 	return check("issues", parentID, "parent issue")
 }
@@ -268,7 +286,7 @@ func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jir
 			return nil, errInternal(err)
 		}
 	}
-	if err := validateRefs(ctx, s.Store, m.ProjectId, statusID, m.SprintId, m.EpicId, m.ParentId); err != nil {
+	if err := validateRefs(ctx, s.Store, m.ProjectId, statusID, m.SprintId, m.EpicId, m.ParentId, m.AssigneeId); err != nil {
 		return nil, err
 	}
 	prio := priorityToDB(m.Priority)
@@ -311,7 +329,8 @@ func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jir
 	if err := recordHistory(ctx, tx, id, user.Id, "created", "", key+"-"+strconv.Itoa(seq)); err != nil {
 		return nil, errInternal(err)
 	}
-	// Seed status/sprint history so burndown can reconstruct the initial state.
+	// Seed sprint history. Status and points baselines are not seeded: burndown takes them from the
+	// first later change's old value (or the current value when nothing ever changed).
 	if m.SprintId != "" {
 		if err := recordHistory(ctx, tx, id, user.Id, "sprint_id", "", m.SprintId); err != nil {
 			return nil, errInternal(err)
@@ -418,7 +437,7 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 		}
 		return *p
 	}
-	if err := validateRefs(ctx, s.Store, cur.ProjectId, pick(m.StatusId), pick(m.SprintId), pick(m.EpicId), pick(m.ParentId)); err != nil {
+	if err := validateRefs(ctx, s.Store, cur.ProjectId, pick(m.StatusId), pick(m.SprintId), pick(m.EpicId), pick(m.ParentId), pick(m.AssigneeId)); err != nil {
 		return nil, err
 	}
 	if m.StatusId != nil && *m.StatusId == "" {
@@ -507,7 +526,7 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 	if m.UpdateSprint {
 		newSprint = m.SprintId
 	}
-	if err := validateRefs(ctx, s.Store, cur.ProjectId, m.StatusId, newSprint, "", ""); err != nil {
+	if err := validateRefs(ctx, s.Store, cur.ProjectId, m.StatusId, newSprint, "", "", ""); err != nil {
 		return nil, err
 	}
 	newStatus := cur.StatusId

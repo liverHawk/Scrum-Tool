@@ -163,9 +163,14 @@ export class Backlog {
     });
   }
 
+  private loadSeq = 0;
+
   private async load(projectId: string): Promise<void> {
+    const seq = ++this.loadSeq;
     try {
-      this.issues.set((await this.rpc.issue.listIssues({ projectId })).issues);
+      const res = await this.rpc.issue.listIssues({ projectId });
+      if (seq !== this.loadSeq) return; // a newer load is in flight
+      this.issues.set(res.issues);
       this.error.set('');
     } catch (e) {
       this.error.set(errorMessage(e));

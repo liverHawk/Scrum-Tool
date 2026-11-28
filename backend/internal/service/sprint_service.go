@@ -178,10 +178,17 @@ func (s *SprintService) StartSprint(ctx context.Context, req *connect.Request[ji
 	if err != nil {
 		return nil, errInternal(err)
 	}
-	if _, err := s.Store.Exec(ctx,
-		`UPDATE sprints SET status = 'ACTIVE', start_date = ?, end_date = ?, goal = ?, committed_points = ? WHERE id = ?`,
-		start, end, goal, committed, cur.Id); err != nil {
+	// The guards live in the UPDATE itself so two concurrent starts cannot both activate a sprint.
+	res, err := s.Store.Exec(ctx,
+		`UPDATE sprints SET status = 'ACTIVE', start_date = ?, end_date = ?, goal = ?, committed_points = ?
+		 WHERE id = ? AND status = 'FUTURE'
+		   AND NOT EXISTS (SELECT 1 FROM sprints WHERE project_id = ? AND status = 'ACTIVE')`,
+		start, end, goal, committed, cur.Id, cur.ProjectId)
+	if err != nil {
 		return nil, errInternal(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, failedPrecondition("another sprint is already active")
 	}
 	sp, err := s.getSprint(ctx, cur.Id)
 	if err != nil {
@@ -220,13 +227,28 @@ func (s *SprintService) CompleteSprint(ctx context.Context, req *connect.Request
 			return nil, errInvalid("target must be a planned sprint of the same project")
 		}
 	}
-	completed, err := s.sprintPoints(ctx, cur.Id, true)
+	tx, err := s.Store.BeginTx(ctx)
 	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer tx.Rollback()
+
+	// Close first: the status guard makes a concurrent second completion fail instead of double-moving issues.
+	res, err := tx.Exec(ctx, `UPDATE sprints SET status = 'CLOSED' WHERE id = ? AND status = 'ACTIVE'`, cur.Id)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, failedPrecondition("only an active sprint can be completed")
+	}
+	var completed int32
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(i.story_points), 0) FROM issues i JOIN workflow_statuses st ON st.id = i.status_id
+		WHERE i.sprint_id = ? AND i.type <> 'EPIC' AND st.category = 'DONE'`, cur.Id).Scan(&completed); err != nil {
 		return nil, errInternal(err)
 	}
 
 	// Unfinished = not in a DONE-category status. Epics stay put; they are not sprint work.
-	rows, err := s.Store.Query(ctx, `SELECT i.id FROM issues i JOIN workflow_statuses st ON st.id = i.status_id
+	rows, err := tx.Query(ctx, `SELECT i.id FROM issues i JOIN workflow_statuses st ON st.id = i.status_id
 		WHERE i.sprint_id = ? AND st.category <> 'DONE' AND i.type <> 'EPIC'`, cur.Id)
 	if err != nil {
 		return nil, errInternal(err)
@@ -244,12 +266,6 @@ func (s *SprintService) CompleteSprint(ctx context.Context, req *connect.Request
 	if err := rows.Err(); err != nil {
 		return nil, errInternal(err)
 	}
-
-	tx, err := s.Store.BeginTx(ctx)
-	if err != nil {
-		return nil, errInternal(err)
-	}
-	defer tx.Rollback()
 	for _, id := range unfinished {
 		if _, err := tx.Exec(ctx, `UPDATE issues SET sprint_id = ?, updated_at = ? WHERE id = ?`, nullStr(target), now(), id); err != nil {
 			return nil, errInternal(err)
@@ -258,7 +274,7 @@ func (s *SprintService) CompleteSprint(ctx context.Context, req *connect.Request
 			return nil, errInternal(err)
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE sprints SET status = 'CLOSED', completed_points = ? WHERE id = ?`, completed, cur.Id); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE sprints SET completed_points = ? WHERE id = ?`, completed, cur.Id); err != nil {
 		return nil, errInternal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -272,6 +288,10 @@ func (s *SprintService) CompleteSprint(ctx context.Context, req *connect.Request
 }
 
 func (s *SprintService) DeleteSprint(ctx context.Context, req *connect.Request[jirav1.DeleteSprintRequest]) (*connect.Response[jirav1.DeleteSprintResponse], error) {
+	user, err := mustUser(ctx)
+	if err != nil {
+		return nil, err
+	}
 	cur, err := s.getSprint(ctx, req.Msg.Id)
 	if err != nil {
 		return nil, err
@@ -279,8 +299,38 @@ func (s *SprintService) DeleteSprint(ctx context.Context, req *connect.Request[j
 	if cur.Status == jirav1.SprintStatus_SPRINT_STATUS_ACTIVE {
 		return nil, failedPrecondition("complete the active sprint before deleting it")
 	}
-	// issues.sprint_id is ON DELETE SET NULL, so contents return to the backlog.
-	if _, err := s.Store.Exec(ctx, `DELETE FROM sprints WHERE id = ?`, cur.Id); err != nil {
+	tx, err := s.Store.BeginTx(ctx)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer tx.Rollback()
+	// issues.sprint_id is ON DELETE SET NULL, so contents return to the backlog; record that move first.
+	rows, err := tx.Query(ctx, `SELECT id FROM issues WHERE sprint_id = ?`, cur.Id)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, errInternal(err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, errInternal(err)
+	}
+	for _, id := range ids {
+		if err := recordHistory(ctx, tx, id, user.Id, "sprint_id", cur.Id, ""); err != nil {
+			return nil, errInternal(err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sprints WHERE id = ?`, cur.Id); err != nil {
+		return nil, errInternal(err)
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, errInternal(err)
 	}
 	return connect.NewResponse(&jirav1.DeleteSprintResponse{}), nil
