@@ -17,7 +17,7 @@ import (
 
 // Search talks to a Vertex AI Search (Discovery Engine) data store over REST.
 // Auth uses Application Default Credentials (gcloud auth application-default login locally,
-// the service account on Cloud Run). Every method is safe on a nil receiver, so callers need no checks.
+// the service account on Cloud Run). Methods are not nil-safe: callers check Deps.Search != nil first.
 type Search struct {
 	base string // .../dataStores/<id>
 	http *http.Client
@@ -41,6 +41,9 @@ func NewSearch(ctx context.Context, projectID, location, dataStoreID string) (*S
 		host, url.PathEscape(projectID), url.PathEscape(location), url.PathEscape(dataStoreID))
 	return &Search{base: base, http: c}, nil
 }
+
+// NewSearchWithClient targets an explicit base URL (.../dataStores/<id>); used by tests with a fake server.
+func NewSearchWithClient(base string, c *http.Client) *Search { return &Search{base: base, http: c} }
 
 func (s *Search) do(ctx context.Context, method, path string, body any) ([]byte, error) {
 	var rd io.Reader
@@ -68,6 +71,10 @@ func (s *Search) do(ctx context.Context, method, path string, body any) ([]byte,
 	return out, nil
 }
 
+// searchPageSize caps semantic matches: the index has no relevance cutoff, so a small page keeps
+// small projects from matching everything.
+const searchPageSize = 10
+
 // issueDoc is what gets indexed for one issue.
 type issueDoc struct {
 	ID        string
@@ -94,10 +101,19 @@ func (s *Search) remove(ctx context.Context, id string) error {
 }
 
 // query returns matching issue IDs, best first.
-func (s *Search) query(ctx context.Context, q string) ([]string, error) {
-	out, err := s.do(ctx, http.MethodPost, "/servingConfigs/default_search:search", map[string]any{"query": q, "pageSize": 30})
+func (s *Search) query(ctx context.Context, q, projectID string) ([]string, error) {
+	body := map[string]any{"query": q, "pageSize": searchPageSize}
+	// Scope to the project in the index so other projects' issues don't fill the page. IDs are UUIDs, but
+	// quote defensively. If the data store schema doesn't allow filtering yet, retry unfiltered; the SQL
+	// project filter in SearchIssues still keeps results correct.
+	body["filter"] = fmt.Sprintf("project_id: ANY(%q)", projectID)
+	out, err := s.do(ctx, http.MethodPost, "/servingConfigs/default_search:search", body)
 	if err != nil {
-		return nil, err
+		delete(body, "filter")
+		var err2 error
+		if out, err2 = s.do(ctx, http.MethodPost, "/servingConfigs/default_search:search", body); err2 != nil {
+			return nil, err2
+		}
 	}
 	var res struct {
 		Results []struct {
@@ -125,39 +141,45 @@ func (s *Search) query(ctx context.Context, q string) ([]string, error) {
 
 // ---- keeping the index in sync (best effort, never fails the request) ----------------
 
-// Sync re-indexes one issue in the background. A missing issue is removed from the index.
+// One worker applies index updates in order. Each job re-reads the issue from the DB, so the index always
+// converges on the latest state and a slow earlier job can never overwrite a newer one (or resurrect a
+// deleted issue).
+func (d *Deps) startSyncWorker() {
+	d.syncOnce.Do(func() {
+		d.syncCh = make(chan string, 1024)
+		go func() {
+			for id := range d.syncCh {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				doc, err := d.loadIssueDoc(ctx, id)
+				if err == nil && doc == nil {
+					err = d.Search.remove(ctx, id)
+				} else if err == nil {
+					err = d.Search.upsert(ctx, *doc)
+				}
+				cancel()
+				if err != nil {
+					log.Printf("search sync %s: %v", id, err)
+				}
+			}
+		}()
+	})
+}
+
+// SyncIssue queues a re-index of one issue. A missing issue is removed from the index.
 func (d *Deps) SyncIssue(issueID string) {
 	if d.Search == nil {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		doc, err := d.loadIssueDoc(ctx, issueID)
-		if err == nil && doc == nil {
-			err = d.Search.remove(ctx, issueID)
-		} else if err == nil {
-			err = d.Search.upsert(ctx, *doc)
-		}
-		if err != nil {
-			log.Printf("search sync %s: %v", issueID, err)
-		}
-	}()
+	d.startSyncWorker()
+	select {
+	case d.syncCh <- issueID:
+	default:
+		log.Printf("search sync %s: queue full, skipped (restart reindexes everything)", issueID)
+	}
 }
 
-// RemoveIssueFromIndex drops a deleted issue from the index.
-func (d *Deps) RemoveIssueFromIndex(issueID string) {
-	if d.Search == nil {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := d.Search.remove(ctx, issueID); err != nil {
-			log.Printf("search remove %s: %v", issueID, err)
-		}
-	}()
-}
+// RemoveIssueFromIndex drops a deleted issue from the index. Call it after the DB row is gone.
+func (d *Deps) RemoveIssueFromIndex(issueID string) { d.SyncIssue(issueID) }
 
 func (d *Deps) loadIssueDoc(ctx context.Context, id string) (*issueDoc, error) {
 	var doc issueDoc
@@ -204,17 +226,18 @@ func (d *Deps) ReindexAll(ctx context.Context) {
 		}
 	}
 	rows.Close()
-	n := 0
+	n, failed := 0, 0
 	for _, id := range ids {
 		doc, err := d.loadIssueDoc(ctx, id)
 		if err != nil || doc == nil {
 			continue
 		}
 		if err := d.Search.upsert(ctx, *doc); err != nil {
-			log.Printf("search reindex: %v (stopping)", err)
-			return
+			failed++
+			log.Printf("search reindex %s: %v", id, err)
+			continue
 		}
 		n++
 	}
-	log.Printf("search reindex: %d issues indexed", n)
+	log.Printf("search reindex: %d issues indexed, %d failed", n, failed)
 }

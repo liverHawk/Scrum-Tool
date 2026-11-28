@@ -736,7 +736,7 @@ func (s *IssueService) SearchIssues(ctx context.Context, req *connect.Request[ji
 	if req.Msg.ProjectId == "" || q == "" {
 		return nil, errInvalid("project_id and query are required")
 	}
-	ids, err := s.Search.query(ctx, q)
+	ids, err := s.Search.query(ctx, q, req.Msg.ProjectId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("search failed: %w", err))
 	}

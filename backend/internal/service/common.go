@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -22,6 +23,9 @@ type Deps struct {
 	SecureCookie bool
 	Gemini       *Gemini // nil when GEMINI_API_KEY is unset
 	Search       *Search // nil when VERTEX_SEARCH_* is unset
+
+	syncOnce sync.Once
+	syncCh   chan string // queued issue ids for the search index worker
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }

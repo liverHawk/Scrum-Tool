@@ -2,6 +2,15 @@ import { Signal, effect, inject, signal } from '@angular/core';
 import { ProjectStore } from './project.store';
 import { Rpc } from './rpc.service';
 
+let statusCheck: Promise<boolean> | undefined;
+
+/** Whether the server has semantic search configured; asked once per page load, retried after a failure. */
+function searchEnabled(rpc: Rpc): Promise<boolean> {
+  statusCheck ??= rpc.ai.getAiStatus({}).then((s) => s.searchEnabled);
+  statusCheck.catch(() => (statusCheck = undefined));
+  return statusCheck;
+}
+
 /**
  * Ids of issues the semantic index matches for `query` (debounced). Stays empty when the query is
  * blank, search is not configured on the server, or a request fails: it only ever adds matches on top
@@ -11,7 +20,6 @@ export function semanticMatches(query: () => string): Signal<Set<string>> {
   const rpc = inject(Rpc);
   const store = inject(ProjectStore);
   const ids = signal<Set<string>>(new Set());
-  let enabled: boolean | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
 
@@ -25,12 +33,12 @@ export function semanticMatches(query: () => string): Signal<Set<string>> {
     }
     timer = setTimeout(async () => {
       try {
-        enabled ??= (await rpc.ai.getAiStatus({})).searchEnabled;
-        if (!enabled) return;
+        if (!(await searchEnabled(rpc))) return;
         const res = await rpc.issue.searchIssues({ projectId, query: q });
         if (mine === seq) ids.set(new Set(res.issues.map((i) => i.id)));
       } catch {
-        // A bonus on top of the plain filter; ignore failures.
+        // A bonus on top of the plain filter; drop stale matches instead of surfacing the error.
+        if (mine === seq) ids.set(new Set());
       }
     }, 400);
     onCleanup(() => clearTimeout(timer));

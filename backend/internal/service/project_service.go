@@ -151,6 +151,11 @@ func (s *ProjectService) DeleteProject(ctx context.Context, req *connect.Request
 	if p.OwnerId != user.Id {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("only the project owner can delete it"))
 	}
+	// Read before opening the transaction: the in-memory SQLite pool has a single connection.
+	issueIDs, err := s.projectIssueIDs(ctx, p.Id)
+	if err != nil {
+		return nil, errInternal(err)
+	}
 	// issues.status_id has no ON DELETE action, so remove issues before statuses.
 	// Deleting the project cascades to everything else; delete issues first explicitly.
 	tx, err := s.Store.BeginTx(ctx)
@@ -171,7 +176,30 @@ func (s *ProjectService) DeleteProject(ctx context.Context, req *connect.Request
 	if err := tx.Commit(); err != nil {
 		return nil, errInternal(err)
 	}
+	for _, id := range issueIDs {
+		s.RemoveIssueFromIndex(id)
+	}
 	return connect.NewResponse(&jirav1.DeleteProjectResponse{}), nil
+}
+
+func (d *Deps) projectIssueIDs(ctx context.Context, projectID string) ([]string, error) {
+	if d.Search == nil {
+		return nil, nil
+	}
+	rows, err := d.Store.Query(ctx, `SELECT id FROM issues WHERE project_id = ?`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // ---- statuses ---------------------------------------------------------------------
