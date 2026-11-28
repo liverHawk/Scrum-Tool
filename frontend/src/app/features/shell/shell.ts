@@ -4,6 +4,7 @@ import { MatMenuModule } from '@angular/material/menu';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthStore } from '../../core/auth.store';
 import { ProjectStore } from '../../core/project.store';
+import { I18n, Lang, TPipe } from '../../core/i18n';
 import { ThemeMode, ThemeService } from '../../core/theme.service';
 
 const NAV = [
@@ -15,6 +16,11 @@ const NAV = [
   { path: 'settings', label: 'Settings', icon: 'settings' },
 ];
 
+const LANGS: { code: Lang; label: string }[] = [
+  { code: 'en', label: 'EN' },
+  { code: 'ja', label: '日本語' },
+];
+
 const THEMES: { mode: ThemeMode; label: string; icon: string }[] = [
   { mode: 'light', label: 'Light', icon: 'light_mode' },
   { mode: 'dark', label: 'Dark', icon: 'dark_mode' },
@@ -23,7 +29,7 @@ const THEMES: { mode: ThemeMode; label: string; icon: string }[] = [
 
 @Component({
   selector: 'app-shell',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatIconModule, MatMenuModule],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatIconModule, MatMenuModule, TPipe],
   styles: `
     :host { display: flex; flex-direction: column; height: 100dvh; }
     mat-icon { font-size: 20px; width: 20px; height: 20px; }
@@ -42,6 +48,7 @@ const THEMES: { mode: ThemeMode; label: string; icon: string }[] = [
     .project mat-icon, .user mat-icon { font-size: 18px; width: 18px; height: 18px; }
     .spacer { flex: 1; }
 
+    .themes + .themes { margin-left: -4px; }
     .themes { display: flex; padding: 3px; border-radius: 8px; border: 1px solid var(--mat-sys-outline-variant); background: var(--mat-sys-surface-container); }
     .themes button { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; color: var(--mat-sys-on-surface-variant); font: 500 12px/16px Roboto, sans-serif; letter-spacing: .2px; }
     .themes button mat-icon { font-size: 16px; width: 16px; height: 16px; }
@@ -63,11 +70,11 @@ const THEMES: { mode: ThemeMode; label: string; icon: string }[] = [
   `,
   template: `
     <header>
-      <button class="icon-btn" (click)="nav.set(!nav())" aria-label="Toggle navigation"><mat-icon>menu</mat-icon></button>
+      <button class="icon-btn" (click)="nav.set(!nav())" [attr.aria-label]="'Toggle navigation' | t"><mat-icon>menu</mat-icon></button>
       <div class="brand"><span class="logo"><mat-icon>view_kanban</mat-icon></span>Scrum</div>
       <span class="divider"></span>
       @if (projects.projects().length) {
-        <button class="project" [matMenuTriggerFor]="projectMenu" aria-label="Project">
+        <button class="project" [matMenuTriggerFor]="projectMenu" [attr.aria-label]="'Project' | t">
           <span class="dot"></span>{{ projects.current()?.key }} · {{ projects.current()?.name }}<mat-icon>expand_more</mat-icon>
         </button>
         <mat-menu #projectMenu="matMenu">
@@ -77,28 +84,33 @@ const THEMES: { mode: ThemeMode; label: string; icon: string }[] = [
         </mat-menu>
       }
       <span class="spacer"></span>
-      <div class="themes" role="group" aria-label="Theme">
+      <div class="themes" role="group" [attr.aria-label]="'Language' | t">
+        @for (l of langs; track l.code) {
+          <button [class.on]="i18n.lang() === l.code" [attr.aria-pressed]="i18n.lang() === l.code" [attr.lang]="l.code" (click)="i18n.lang.set(l.code)">{{ l.label }}</button>
+        }
+      </div>
+      <div class="themes" role="group" [attr.aria-label]="'Theme' | t">
         @for (t of themes; track t.mode) {
           <button [class.on]="theme.mode() === t.mode" [attr.aria-pressed]="theme.mode() === t.mode" (click)="theme.mode.set(t.mode)">
-            <mat-icon>{{ t.icon }}</mat-icon>{{ t.label }}
+            <mat-icon>{{ t.icon }}</mat-icon>{{ t.label | t }}
           </button>
         }
       </div>
       <button class="user" [matMenuTriggerFor]="userMenu">
         <span class="avatar">{{ initials() }}</span>{{ auth.user()?.name }}<mat-icon>expand_more</mat-icon>
       </button>
-      <mat-menu #userMenu="matMenu"><button mat-menu-item (click)="auth.logout()">Sign out</button></mat-menu>
+      <mat-menu #userMenu="matMenu"><button mat-menu-item (click)="auth.logout()">{{ 'Sign out' | t }}</button></mat-menu>
     </header>
     <div class="body">
-      <nav [hidden]="!nav()" aria-label="Project navigation">
+      <nav [hidden]="!nav()" [attr.aria-label]="'Project navigation' | t">
         @for (n of items; track n.path) {
-          <a [routerLink]="n.path" routerLinkActive="active"><mat-icon>{{ n.icon }}</mat-icon>{{ n.label }}</a>
+          <a [routerLink]="n.path" routerLinkActive="active"><mat-icon>{{ n.icon }}</mat-icon>{{ n.label | t }}</a>
         }
       </nav>
       <main>
         @if (projects.current()) { <router-outlet /> }
         @else if (!projects.loading()) {
-          <div class="page"><p class="muted">No projects yet. Create one under Settings.</p></div>
+          <div class="page"><p class="muted">{{ 'No projects yet. Create one under Settings.' | t }}</p></div>
         }
       </main>
     </div>
@@ -110,6 +122,8 @@ export class Shell {
   protected readonly theme = inject(ThemeService);
   protected readonly items = NAV;
   protected readonly themes = THEMES;
+  protected readonly langs = LANGS;
+  protected readonly i18n = inject(I18n);
   protected readonly nav = signal(window.innerWidth >= 900);
   protected readonly initials = computed(() =>
     (this.auth.user()?.name ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join(''),

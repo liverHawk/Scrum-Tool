@@ -1,13 +1,14 @@
 import { Component, computed, inject, input } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { Issue } from '../../../gen/jira/v1/jira_pb';
+import { TPipe } from '../../core/i18n';
 import { ProjectStore } from '../../core/project.store';
 import { PRIORITY_META, TYPE_META } from '../../core/ui';
 
 /** Compact issue card used on the board and in backlog rows. */
 @Component({
   selector: 'app-issue-card',
-  imports: [MatIconModule],
+  imports: [MatIconModule, TPipe],
   styles: `
     :host { display: block; }
     .card { display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; padding: 13px; cursor: pointer;
@@ -40,7 +41,7 @@ import { PRIORITY_META, TYPE_META } from '../../core/ui';
   template: `
     @if (variant() === 'row') {
       <div class="card row" tabindex="0" [attr.aria-label]="issue().key + ' ' + issue().title">
-        <mat-icon [style.color]="type().color" [title]="type().label">{{ type().icon }}</mat-icon>
+        <mat-icon [style.color]="type().color" [title]="type().label | t">{{ type().icon }}</mat-icon>
         <span class="key">{{ issue().key }}</span>
         <p class="title">{{ issue().title }}</p>
         <div class="meta">
@@ -53,7 +54,7 @@ import { PRIORITY_META, TYPE_META } from '../../core/ui';
           @if (issue().subtaskCount > 0) {
             <span class="sub"><mat-icon>checklist</mat-icon>{{ issue().subtaskDoneCount }}/{{ issue().subtaskCount }}</span>
           }
-          <span class="prio"><mat-icon [style.color]="prio().color" [title]="prio().label">{{ prio().icon }}</mat-icon></span>
+          <span class="prio"><mat-icon [style.color]="prio().color" [title]="prio().label | t">{{ prio().icon }}</mat-icon></span>
           <span class="pill">{{ issue().storyPoints }}</span>
           @if (assignee(); as a) { <span class="avatar" [title]="a.name">{{ initials(a.name) }}</span> }
         </div>
@@ -67,9 +68,9 @@ import { PRIORITY_META, TYPE_META } from '../../core/ui';
       <div class="foot">
         <div class="left">
           <span class="ids">
-            <mat-icon [style.color]="type().color" [title]="type().label">{{ type().icon }}</mat-icon>
+            <mat-icon [style.color]="type().color" [title]="type().label | t">{{ type().icon }}</mat-icon>
             {{ issue().key }}
-            <mat-icon [style.color]="prio().color" [title]="prio().label">{{ prio().icon }}</mat-icon>
+            <mat-icon [style.color]="prio().color" [title]="prio().label | t">{{ prio().icon }}</mat-icon>
           </span>
           @if (issue().labels.length) {
             <span class="labels">

@@ -1,5 +1,4 @@
 import { Component, computed, inject, signal } from '@angular/core';
-import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
@@ -12,6 +11,7 @@ import { renderMarkdown } from '../../core/markdown';
 import { ProjectStore } from '../../core/project.store';
 import { Rpc, errorMessage } from '../../core/rpc.service';
 import { FIBONACCI, ISSUE_TYPES, PRIORITIES, PRIORITY_META, TYPE_META } from '../../core/ui';
+import { I18n, TPipe } from '../../core/i18n';
 
 const LINK_LABEL: Record<number, string> = {
   [LinkType.BLOCKS]: 'blocks',
@@ -22,7 +22,7 @@ const LINK_LABEL: Record<number, string> = {
 
 @Component({
   selector: 'app-issue-dialog',
-  imports: [DatePipe, FormsModule, MatIconModule, MatMenuModule],
+  imports: [FormsModule, MatIconModule, MatMenuModule, TPipe],
   styles: `
     :host { display: flex; flex-direction: column; max-height: 92vh; font: 400 14px/20px Roboto, sans-serif; }
     mat-icon { font-size: 20px; width: 20px; height: 20px; flex: none; }
@@ -107,156 +107,156 @@ const LINK_LABEL: Record<number, string> = {
         <mat-icon class="t" [style.color]="typeMeta[d.issue!.type].color">{{ typeMeta[d.issue!.type].icon }}</mat-icon>
         <span>{{ d.issue!.key }}</span>
         <span class="grow"></span>
-        <button class="icon-btn" (click)="remove()" aria-label="Delete issue"><mat-icon>delete</mat-icon></button>
-        <button class="icon-btn" (click)="close()" aria-label="Close"><mat-icon>close</mat-icon></button>
+        <button class="icon-btn" (click)="remove()" [attr.aria-label]="'Delete issue' | t"><mat-icon>delete</mat-icon></button>
+        <button class="icon-btn" (click)="close()" [attr.aria-label]="'Close' | t"><mat-icon>close</mat-icon></button>
       </div>
       <div class="cols">
         <div class="main">
           @if (error()) { <p class="error-text" role="alert">{{ error() }}</p> }
-          <input class="title-input" [ngModel]="d.issue!.title" (change)="setTitle($any($event.target).value)" aria-label="Title" />
+          <input class="title-input" [ngModel]="d.issue!.title" (change)="setTitle($any($event.target).value)" [attr.aria-label]="'Title' | t" />
 
-          <h3>Description <span class="grow"></span>
-            <span class="seg" role="group" aria-label="Description mode">
-              <button [class.on]="!editing()" (click)="editing.set(false)">Preview</button>
-              <button [class.on]="editing()" (click)="editing.set(true)">Edit</button>
+          <h3>{{ 'Description' | t }}<span class="grow"></span>
+            <span class="seg" role="group" [attr.aria-label]="'Description mode' | t">
+              <button [class.on]="!editing()" (click)="editing.set(false)">{{ 'Preview' | t }}</button>
+              <button [class.on]="editing()" (click)="editing.set(true)">{{ 'Edit' | t }}</button>
             </span>
           </h3>
           @if (editing()) {
-            <textarea rows="8" [ngModel]="d.issue!.description" (blur)="setDescription($any($event.target).value)" aria-label="Description"></textarea>
+            <textarea rows="8" [ngModel]="d.issue!.description" (blur)="setDescription($any($event.target).value)" [attr.aria-label]="'Description' | t"></textarea>
           } @else {
             <div class="box desc">
-              @if (d.issue!.description) { <div class="md" [innerHTML]="html()"></div> } @else { <span class="muted">No description.</span> }
+              @if (d.issue!.description) { <div class="md" [innerHTML]="html()"></div> } @else { <span class="muted">{{ 'No description.' | t }}</span> }
             </div>
           }
 
-          <h3>Subtasks @if (d.subtasks.length) { <span class="chip">{{ doneCount() }}/{{ d.subtasks.length }} done</span> }
+          <h3>{{ 'Subtasks' | t }} @if (d.subtasks.length) { <span class="chip">{{ '{done}/{total} done' | t: { done: doneCount(), total: d.subtasks.length } }}</span> }
             <span class="grow"></span>
-            <button class="ai" (click)="breakdown()" [disabled]="aiBusy()"><mat-icon>auto_awesome</mat-icon>Break down with AI</button>
+            <button class="ai" (click)="breakdown()" [disabled]="aiBusy()"><mat-icon>auto_awesome</mat-icon>{{ 'Break down with AI' | t }}</button>
           </h3>
           @for (s of d.subtasks; track s.id) {
             <div class="box sub" [class.done]="isDone(s)">
-              <input type="checkbox" [checked]="isDone(s)" (change)="toggleSubtask(s)" [attr.aria-label]="'Done: ' + s.title" />
+              <input type="checkbox" [checked]="isDone(s)" (change)="toggleSubtask(s)" [attr.aria-label]="'Done: {title}' | t: { title: s.title }" />
               <span class="t">{{ s.title }}</span>
             </div>
           }
           <div class="add">
-            <input placeholder="Add a subtask" aria-label="New subtask" [(ngModel)]="newSubtask" (keydown.enter)="addSubtask(newSubtask)" />
-            <button class="btn tonal" (click)="addSubtask(newSubtask)" [disabled]="!newSubtask.trim()">Add</button>
+            <input [placeholder]="'Add a subtask' | t" [attr.aria-label]="'New subtask' | t" [(ngModel)]="newSubtask" (keydown.enter)="addSubtask(newSubtask)" />
+            <button class="btn tonal" (click)="addSubtask(newSubtask)" [disabled]="!newSubtask.trim()">{{ 'Add' | t }}</button>
           </div>
           @if (suggestions().length) {
             <div class="suggest">
-              <div class="lbl"><mat-icon>auto_awesome</mat-icon>AI subtask suggestions</div>
+              <div class="lbl"><mat-icon>auto_awesome</mat-icon>{{ 'AI subtask suggestions' | t }}</div>
               @for (s of suggestions(); track s.title) {
                 <div class="box sug"><span class="grow">{{ s.title }}</span>
-                  <button class="btn sm tonal" style="height:24px;padding:0 10px;font-size:11px" (click)="addSuggested(s)">Add</button></div>
+                  <button class="btn sm tonal" style="height:24px;padding:0 10px;font-size:11px" (click)="addSuggested(s)">{{ 'Add' | t }}</button></div>
               }
             </div>
           }
 
-          <h3>Linked issues</h3>
+          <h3>{{ 'Linked issues' | t }}</h3>
           @for (l of d.links; track l.id) {
             <div class="link">
-              <span class="rel">{{ linkLabel[l.linkType] }}</span>
+              <span class="rel">{{ linkLabel[l.linkType] | t }}</span>
               <span class="k">{{ l.linkedIssueKey }}</span><span class="ti">{{ l.linkedIssueTitle }}</span>
-              <button class="icon-btn" (click)="removeLink(l)" aria-label="Remove link"><mat-icon>close</mat-icon></button>
+              <button class="icon-btn" (click)="removeLink(l)" [attr.aria-label]="'Remove link' | t"><mat-icon>close</mat-icon></button>
             </div>
           }
           <div class="add">
-            <label class="sel"><select aria-label="Link type" [ngModel]="linkType" (ngModelChange)="linkType = +$event">
-              @for (t of linkTypes; track t) { <option [ngValue]="t">{{ linkLabel[t] }}</option> }
+            <label class="sel"><select [attr.aria-label]="'Link type' | t" [ngModel]="linkType" (ngModelChange)="linkType = +$event">
+              @for (t of linkTypes; track t) { <option [ngValue]="t">{{ linkLabel[t] | t }}</option> }
             </select><mat-icon>expand_more</mat-icon></label>
-            <input placeholder="Search issue key (e.g. DEMO-19)" aria-label="Linked issue" list="link-candidates" [ngModel]="linkQuery()" (ngModelChange)="linkQuery.set($event)" (keydown.enter)="addLink()" />
+            <input [placeholder]="'Search issue key (e.g. DEMO-19)' | t" [attr.aria-label]="'Linked issue' | t" list="link-candidates" [ngModel]="linkQuery()" (ngModelChange)="linkQuery.set($event)" (keydown.enter)="addLink()" />
             <datalist id="link-candidates">
               @for (i of linkCandidates(); track i.id) { <option [value]="i.key">{{ i.title }}</option> }
             </datalist>
-            <button class="btn tonal" (click)="addLink()" [disabled]="!linkTarget()">Link</button>
+            <button class="btn tonal" (click)="addLink()" [disabled]="!linkTarget()">{{ 'Link' | t }}</button>
           </div>
 
-          <h3>Comments</h3>
+          <h3>{{ 'Comments' | t }}</h3>
           @for (c of d.comments; track c.id) {
             <div class="comment">
               <span class="avatar">{{ initials(c.authorName) }}</span>
               <div class="bubble">
-                <div class="who"><span>{{ c.authorName }}</span><span class="muted">{{ ago(c.createdAt) }}</span>
+                <div class="who"><span>{{ c.authorName }}</span><span class="muted">{{ i18n.ago(c.createdAt) }}</span>
                   <span class="grow"></span>
-                  @if (c.authorId === me()) { <button class="icon-btn" (click)="removeComment(c)" aria-label="Delete comment"><mat-icon>delete_outline</mat-icon></button> }
+                  @if (c.authorId === me()) { <button class="icon-btn" (click)="removeComment(c)" [attr.aria-label]="'Delete comment' | t"><mat-icon>delete_outline</mat-icon></button> }
                 </div>
                 <div class="md" [innerHTML]="md(c)"></div>
               </div>
             </div>
           }
-          <textarea rows="2" placeholder="Add a comment (Markdown supported)…" aria-label="New comment" [(ngModel)]="newComment" style="min-height:58px"></textarea>
-          <div class="btn-row"><button class="btn" (click)="addComment()" [disabled]="!newComment.trim()">Comment</button></div>
+          <textarea rows="2" [placeholder]="'Add a comment (Markdown supported)…' | t" [attr.aria-label]="'New comment' | t" [(ngModel)]="newComment" style="min-height:58px"></textarea>
+          <div class="btn-row"><button class="btn" (click)="addComment()" [disabled]="!newComment.trim()">{{ 'Comment' | t }}</button></div>
 
           <div class="history">
-            <b>History</b>
-            @for (h of d.history; track h.id) { <div class="muted">{{ h.actorName || 'system' }} {{ describe(h) }} · {{ h.createdAt | date: 'MMM d, HH:mm' }}</div> }
+            <b>{{ 'History' | t }}</b>
+            @for (h of d.history; track h.id) { <div class="muted">{{ h.actorName || ('system' | t) }} {{ describe(h) }} · {{ i18n.shortDate(h.createdAt, true) }}</div> }
           </div>
         </div>
 
         <div class="side">
-          <div class="field"><label for="f-status">Status</label>
+          <div class="field"><label for="f-status">{{ 'Status' | t }}</label>
             <span class="sel"><select id="f-status" (change)="update({ statusId: $any($event.target).value })">
-              @for (s of store.statuses(); track s.id) { <option [value]="s.id" [selected]="s.id === d.issue!.statusId">{{ s.name }}</option> }
+              @for (s of store.statuses(); track s.id) { <option [value]="s.id" [selected]="s.id === d.issue!.statusId">{{ s.name | t }}</option> }
             </select><mat-icon>expand_more</mat-icon></span></div>
-          <div class="field"><label for="f-type">Type</label>
+          <div class="field"><label for="f-type">{{ 'Type' | t }}</label>
             <span class="sel"><select id="f-type" (change)="update({ type: +$any($event.target).value })">
-              @for (t of types; track t) { <option [value]="t" [selected]="t === d.issue!.type">{{ typeMeta[t].label }}</option> }
+              @for (t of types; track t) { <option [value]="t" [selected]="t === d.issue!.type">{{ typeMeta[t].label | t }}</option> }
             </select><mat-icon>expand_more</mat-icon></span></div>
-          <div class="field"><label for="f-prio">Priority</label>
+          <div class="field"><label for="f-prio">{{ 'Priority' | t }}</label>
             <span class="sel"><select id="f-prio" (change)="update({ priority: +$any($event.target).value })">
-              @for (p of priorities; track p) { <option [value]="p" [selected]="p === d.issue!.priority">{{ prioMeta[p].label }}</option> }
+              @for (p of priorities; track p) { <option [value]="p" [selected]="p === d.issue!.priority">{{ prioMeta[p].label | t }}</option> }
             </select><mat-icon>expand_more</mat-icon></span></div>
           <div class="field">
-            <div class="lh"><label for="f-pts" style="margin:0">Story points</label>
-              <button class="ai pill-s" (click)="estimate()" [disabled]="aiBusy()" title="Suggest story points with AI"><mat-icon>auto_awesome</mat-icon>AI suggest</button></div>
+            <div class="lh"><label for="f-pts" style="margin:0">{{ 'Story points' | t }}</label>
+              <button class="ai pill-s" (click)="estimate()" [disabled]="aiBusy()" [attr.title]="'Suggest story points with AI' | t"><mat-icon>auto_awesome</mat-icon>{{ 'AI suggest' | t }}</button></div>
             <span class="sel"><select id="f-pts" (change)="update({ storyPoints: +$any($event.target).value })">
               @for (n of fib; track n) { <option [value]="n" [selected]="n === d.issue!.storyPoints">{{ n }}</option> }
             </select><mat-icon>expand_more</mat-icon></span>
             @if (estimateHint(); as e) {
-              <div class="box hint">Suggested: <b>{{ e.points }} pts</b> — {{ e.reasoning }}
-                <button class="btn" (click)="update({ storyPoints: e.points }); estimateHint.set(null)">Apply</button></div>
+              <div class="box hint">{{ 'Suggested:' | t }}<b>{{ '{n} pts' | t: { n: e.points } }}</b> — {{ e.reasoning }}
+                <button class="btn" (click)="update({ storyPoints: e.points }); estimateHint.set(null)">{{ 'Apply' | t }}</button></div>
             }
           </div>
-          <div class="field"><label for="f-asg">Assignee</label>
+          <div class="field"><label for="f-asg">{{ 'Assignee' | t }}</label>
             <span class="sel"><select id="f-asg" (change)="update({ assigneeId: $any($event.target).value })">
-              <option value="" [selected]="!d.issue!.assigneeId">Unassigned</option>
+              <option value="" [selected]="!d.issue!.assigneeId">{{ 'Unassigned' | t }}</option>
               @for (u of store.users(); track u.id) { <option [value]="u.id" [selected]="u.id === d.issue!.assigneeId">{{ u.name }}</option> }
             </select><mat-icon>expand_more</mat-icon></span></div>
-          <div class="field"><label for="f-spr">Sprint</label>
+          <div class="field"><label for="f-spr">{{ 'Sprint' | t }}</label>
             <span class="sel"><select id="f-spr" (change)="update({ sprintId: $any($event.target).value })">
-              <option value="" [selected]="!d.issue!.sprintId">Backlog</option>
+              <option value="" [selected]="!d.issue!.sprintId">{{ 'Backlog' | t }}</option>
               @for (s of store.sprints(); track s.id) {
                 <option [value]="s.id" [selected]="s.id === d.issue!.sprintId" [disabled]="s.status === 3 && s.id !== d.issue!.sprintId">{{ s.name }}</option>
               }
             </select><mat-icon>expand_more</mat-icon></span></div>
           @if (d.issue!.type !== epicType) {
-            <div class="field"><label for="f-epic">Epic</label>
+            <div class="field"><label for="f-epic">{{ 'Epic' | t }}</label>
               <span class="sel"><select id="f-epic" (change)="update({ epicId: $any($event.target).value })">
-                <option value="" [selected]="!d.issue!.epicId">None</option>
+                <option value="" [selected]="!d.issue!.epicId">{{ 'None' | t }}</option>
                 @for (e of epics(); track e.id) { <option [value]="e.id" [selected]="e.id === d.issue!.epicId">{{ e.title }}</option> }
               </select><mat-icon>expand_more</mat-icon></span></div>
           }
-          <div class="field"><div class="lh">Labels</div>
+          <div class="field"><div class="lh">{{ 'Labels' | t }}</div>
             <div class="box labels">
               @for (l of d.issue!.labels; track l.id) {
                 <span class="tag" [style.background]="tint(l.color)"><span class="dot" [style.background]="l.color"></span>{{ l.name }}
-                  <button (click)="setLabels(removeId(l.id))" [attr.aria-label]="'Remove ' + l.name"><mat-icon>close</mat-icon></button></span>
+                  <button (click)="setLabels(removeId(l.id))" [attr.aria-label]="'Remove {name}' | t: { name: l.name }"><mat-icon>close</mat-icon></button></span>
               }
-              <button class="addl" [matMenuTriggerFor]="labelMenu" [disabled]="!freeLabels().length">+ Add</button>
+              <button class="addl" [matMenuTriggerFor]="labelMenu" [disabled]="!freeLabels().length">{{ '+ Add' | t }}</button>
               <mat-menu #labelMenu="matMenu">
                 @for (l of freeLabels(); track l.id) { <button mat-menu-item (click)="setLabels([...labelIds(), l.id])">{{ l.name }}</button> }
               </mat-menu>
             </div>
           </div>
           <div class="field dates">
-            <div><div class="lh">Start date</div><span class="field"><input type="date" aria-label="Start date" [value]="d.issue!.startDate" (change)="update({ startDate: $any($event.target).value })" /></span></div>
-            <div><div class="lh">Due date</div><span class="field"><input type="date" aria-label="Due date" [value]="d.issue!.dueDate" (change)="update({ dueDate: $any($event.target).value })" /></span></div>
+            <div><div class="lh">{{ 'Start date' | t }}</div><span class="field"><input type="date" [attr.aria-label]="'Start date' | t" [value]="d.issue!.startDate" (change)="update({ startDate: $any($event.target).value })" /></span></div>
+            <div><div class="lh">{{ 'Due date' | t }}</div><span class="field"><input type="date" [attr.aria-label]="'Due date' | t" [value]="d.issue!.dueDate" (change)="update({ dueDate: $any($event.target).value })" /></span></div>
           </div>
         </div>
       </div>
     } @else {
-      <div class="main"><p class="muted">{{ error() || 'Loading…' }}</p></div>
+      <div class="main"><p class="muted">{{ error() || ('Loading…' | t) }}</p></div>
     }
   `,
 })
@@ -265,6 +265,7 @@ export class IssueDialog {
   private readonly ref = inject<MatDialogRef<IssueDialog, boolean>>(MatDialogRef);
   private readonly input = inject<{ issueId: string }>(MAT_DIALOG_DATA);
   protected readonly store = inject(ProjectStore);
+  protected readonly i18n = inject(I18n);
   private readonly auth = inject(AuthStore);
 
   protected readonly typeMeta = TYPE_META;
@@ -333,14 +334,16 @@ export class IssueDialog {
   protected close(): void { this.ref.close(this.changed); }
 
   protected describe(h: IssueHistory): string {
-    const name = (id: string) => this.store.statusById().get(id)?.name ?? this.store.sprints().find((s) => s.id === id)?.name ?? id;
-    const field = h.field.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+    const t = (k: string, p?: Record<string, string | number>) => this.i18n.t(k, p);
+    const name = (id: string) => t(this.store.statusById().get(id)?.name ?? this.store.sprints().find((s) => s.id === id)?.name ?? id);
+    const field = t(h.field.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()));
     switch (h.field) {
-      case 'created': return `created ${h.newValue}`;
-      case 'status_id': return `moved this issue from ${name(h.oldValue)} to ${name(h.newValue)}`;
-      case 'sprint_id': return `moved this issue from ${h.oldValue ? name(h.oldValue) : 'Backlog'} to ${h.newValue ? name(h.newValue) : 'Backlog'}`;
-      case 'description': return 'edited the description';
-      default: return `updated ${field} from ${h.oldValue || '—'} to ${h.newValue || '—'}`;
+      case 'created': return t('created {key}', { key: h.newValue });
+      case 'status_id': return t('moved this issue from {from} to {to}', { from: name(h.oldValue), to: name(h.newValue) });
+      case 'sprint_id':
+        return t('moved this issue from {from} to {to}', { from: h.oldValue ? name(h.oldValue) : t('Backlog'), to: h.newValue ? name(h.newValue) : t('Backlog') });
+      case 'description': return t('edited the description');
+      default: return t('updated {field} from {from} to {to}', { field, from: h.oldValue || '—', to: h.newValue || '—' });
     }
   }
 
@@ -349,19 +352,6 @@ export class IssueDialog {
   }
   protected tint(color: string): string { return `color-mix(in srgb, ${color} 12%, transparent)`; }
   protected removeId(id: string): string[] { return this.labelIds().filter((x) => x !== id); }
-
-  /** "2 hours ago" style timestamp; older than a week falls back to a date. */
-  protected ago(iso: string): string {
-    const ms = Date.now() - Date.parse(iso);
-    if (isNaN(ms)) return '';
-    const mins = Math.floor(ms / 60000);
-    const unit = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'} ago`;
-    if (mins < 1) return 'just now';
-    if (mins < 60) return unit(mins, 'minute');
-    if (mins < 1440) return unit(Math.floor(mins / 60), 'hour');
-    if (mins < 10080) return unit(Math.floor(mins / 1440), 'day');
-    return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  }
 
   /** Runs an RPC, reports errors inline, then reloads the dialog's data. */
   private async run(fn: () => Promise<unknown>): Promise<void> {
@@ -425,7 +415,7 @@ export class IssueDialog {
   protected removeLink(l: IssueLink): Promise<void> { return this.run(() => this.rpc.issue.deleteIssueLink({ id: l.id })); }
 
   protected async remove(): Promise<void> {
-    if (!confirm('Delete this issue and its subtasks?')) return;
+    if (!confirm(this.i18n.t('Delete this issue and its subtasks?'))) return;
     try {
       await this.rpc.issue.deleteIssue({ id: this.input.issueId });
       this.ref.close(true);
