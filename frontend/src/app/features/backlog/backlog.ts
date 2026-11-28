@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { Issue, IssueType, Sprint, SprintStatus, StatusCategory } from '../../../gen/jira/v1/jira_pb';
-import { plainMatch, relatedIdsFor, semanticMatches } from '../../core/semantic-search';
+import { issueSearch } from '../../core/semantic-search';
 import { ProjectStore } from '../../core/project.store';
 import { rankAt } from '../../core/rank';
 import { Rpc, errorMessage } from '../../core/rpc.service';
@@ -110,7 +110,7 @@ const BACKLOG = 'backlog';
               @if (s.goal) { <p class="goal muted">{{ s.goal }}</p> }
               <div class="list" cdkDropList [id]="s.id" [cdkDropListData]="s.id" (cdkDropListDropped)="drop($event)">
                 @for (i of lists().get(s.id) ?? []; track i.id) {
-                  <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" [related]="relatedIds().has(i.id)" (click)="open(i)" (keydown.enter)="open(i)">
+                  <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" [related]="find.relatedIds().has(i.id)" (click)="open(i)" (keydown.enter)="open(i)">
                     <div *cdkDragPlaceholder class="drop-zone"></div>
                   </app-issue-card>
                 } @empty { <p class="empty muted">{{ 'Drag issues here to plan this sprint.' | t }}</p> }
@@ -121,7 +121,7 @@ const BACKLOG = 'backlog';
             <header><h2>{{ 'Backlog' | t }}</h2><span class="chip pts">{{ '{n} pts' | t: { n: points(backlogId) } }}</span></header>
             <div class="list" cdkDropList [id]="backlogId" [cdkDropListData]="backlogId" (cdkDropListDropped)="drop($event)">
               @for (i of lists().get(backlogId) ?? []; track i.id) {
-                <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" [related]="relatedIds().has(i.id)" (click)="open(i)" (keydown.enter)="open(i)">
+                <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" [related]="find.relatedIds().has(i.id)" (click)="open(i)" (keydown.enter)="open(i)">
                   <div *cdkDragPlaceholder class="drop-zone"></div>
                 </app-issue-card>
               } @empty { <p class="empty muted">{{ 'The backlog is empty.' | t }}</p> }
@@ -150,7 +150,6 @@ export class Backlog {
   protected readonly error = signal('');
   protected readonly epic = signal('');
   protected readonly search = signal('');
-  private readonly semantic = semanticMatches(() => this.search());
   protected quickTitle = '';
 
   protected readonly openSprints = computed(() => this.store.sprints().filter((s) => s.status !== SprintStatus.CLOSED).sort((a, b) => b.status - a.status));
@@ -160,11 +159,10 @@ export class Backlog {
   /** Non-epic issues grouped by sprint id (or 'backlog'), filtered by the selected epic, ordered by rank. */
   protected readonly lists = computed(() => {
     const q = this.search().trim().toLowerCase();
-    const sem = this.relatedIds();
     const map = new Map<string, Issue[]>();
     for (const i of this.issues()) {
       if (i.type === IssueType.EPIC || (this.epic() && i.epicId !== this.epic())) continue;
-      if (q && !plainMatch(i, q) && !sem.has(i.id)) continue;
+      if (!this.find.shows(i)) continue;
       const key = i.sprintId || BACKLOG;
       (map.get(key) ?? map.set(key, []).get(key)!).push(i);
     }
@@ -172,8 +170,8 @@ export class Backlog {
     return map;
   });
 
-  /** Ids shown only because semantic search matched them (the plain filter did not). */
-  protected readonly relatedIds = computed(() => relatedIdsFor(this.search(), this.semantic()));
+  /** Text filter + semantic hits; `find.relatedIds` marks cards shown only by the semantic index. */
+  protected readonly find = issueSearch(() => this.search());
 
   constructor() {
     effect(() => {

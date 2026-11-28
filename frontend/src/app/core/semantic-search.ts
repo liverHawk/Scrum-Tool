@@ -1,5 +1,5 @@
 import { Issue } from '../../gen/jira/v1/jira_pb';
-import { Signal, effect, inject, signal } from '@angular/core';
+import { Signal, computed, effect, inject, signal } from '@angular/core';
 import { ProjectStore } from './project.store';
 import { Rpc } from './rpc.service';
 
@@ -28,14 +28,18 @@ export function semanticMatches(query: () => string): Signal<Issue[]> {
   const found = signal<Issue[]>([]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
+  let lastQ = '';
 
   effect((onCleanup) => {
     const q = query().trim();
     const projectId = store.current()?.id;
     const mine = ++seq;
-    found.set([]); // drop the previous query's hits now, whether or not a new lookup follows
+    // Keep the hits while the user extends or trims the same query (no flicker); drop them for a new topic.
+    if (!q || !(q.startsWith(lastQ) || lastQ.startsWith(q))) found.set([]);
+    lastQ = q;
     // Skip one-character queries: they cost a paid call and the plain filter already handles them.
-    if (q.length < 2 || !projectId) {
+    if ([...q].length < 2 || !projectId) {
+      found.set([]);
       return;
     }
     timer = setTimeout(async () => {
@@ -63,4 +67,21 @@ export function relatedIdsFor(search: string, hits: Issue[]): Set<string> {
   const q = search.trim().toLowerCase();
   if (!q) return new Set();
   return new Set(hits.filter((m) => !plainMatch(m, q)).map((m) => m.id));
+}
+
+/**
+ * Search wiring shared by the board and backlog: `shows(i)` is the screen's text filter (plain match, plus
+ * semantic hits), and `relatedIds` marks the cards that are only there because of the semantic hits.
+ * Call from an injection context. `shows` reads signals, so use it inside `computed`.
+ */
+export function issueSearch(search: () => string): { relatedIds: Signal<Set<string>>; shows: (i: Issue) => boolean } {
+  const hits = semanticMatches(search);
+  const relatedIds = computed(() => relatedIdsFor(search(), hits()));
+  return {
+    relatedIds,
+    shows: (i) => {
+      const q = search().trim().toLowerCase();
+      return !q || plainMatch(i, q) || relatedIds().has(i.id);
+    },
+  };
 }

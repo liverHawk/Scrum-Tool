@@ -160,11 +160,12 @@ func (s *Search) query(ctx context.Context, q, projectID string) ([]string, erro
 
 // One worker applies index updates. Pending ids are kept in a set, so repeated edits to one issue coalesce
 // and nothing is ever dropped. Each job re-reads the issue from the DB, so the index converges on the latest
-// state and a slow earlier job can never overwrite a newer one (or resurrect a deleted issue). A failed call
-// is retried a few times with backoff.
+// state and a slow earlier job can never overwrite a newer one (or resurrect a deleted issue). A failed job
+// is re-queued a couple of times after a delay, so one bad call never stalls the others.
 func (d *Deps) startSyncWorker() {
 	d.syncOnce.Do(func() {
 		d.syncPending = map[string]struct{}{}
+		d.syncRetries = map[string]int{}
 		d.syncWake = make(chan struct{}, 1)
 		go func() {
 			for range d.syncWake {
@@ -188,26 +189,32 @@ func (d *Deps) startSyncWorker() {
 }
 
 func (d *Deps) syncOne(id string) {
-	var err error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * time.Second)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		var doc *issueDoc
-		if doc, err = d.loadIssueDoc(ctx, id); err == nil {
-			if doc == nil {
-				err = d.Search.remove(ctx, id)
-			} else {
-				err = d.Search.upsert(ctx, *doc)
-			}
-		}
-		cancel()
-		if err == nil {
-			return
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	doc, err := d.loadIssueDoc(ctx, id)
+	if err == nil {
+		if doc == nil {
+			err = d.Search.remove(ctx, id)
+		} else {
+			err = d.Search.upsert(ctx, *doc)
 		}
 	}
-	log.Printf("search sync %s: giving up: %v", id, err)
+	d.syncMu.Lock()
+	defer d.syncMu.Unlock()
+	if err == nil {
+		delete(d.syncRetries, id)
+		return
+	}
+	d.syncRetries[id]++
+	n := d.syncRetries[id]
+	if n >= 3 {
+		delete(d.syncRetries, id)
+		log.Printf("search sync %s: giving up: %v", id, err)
+		return
+	}
+	// Retry later without holding up the rest of the queue.
+	log.Printf("search sync %s: attempt %d failed, will retry: %v", id, n, err)
+	time.AfterFunc(time.Duration(n)*5*time.Second, func() { d.SyncIssue(id) })
 }
 
 // SyncIssue queues a re-index of one issue. The worker re-reads the DB, so an issue that no longer exists

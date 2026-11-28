@@ -28,6 +28,7 @@ type Deps struct {
 	syncMu      sync.Mutex
 	syncPending map[string]struct{} // issue ids waiting for the search index worker (coalesced)
 	syncWake    chan struct{}
+	syncRetries map[string]int // failed attempts per issue id
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }

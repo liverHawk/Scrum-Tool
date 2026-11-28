@@ -91,7 +91,11 @@ func run() error {
 		} else {
 			deps.Search = se
 			log.Printf("Semantic search enabled (project %s, data store %s)", proj, ds)
-			go deps.ReindexAll(ctx)
+			if os.Getenv("VERTEX_SEARCH_REINDEX") != "false" {
+				go deps.ReindexAll(ctx)
+			} else {
+				log.Printf("Semantic search: startup reindex skipped (VERTEX_SEARCH_REINDEX=false)")
+			}
 		}
 	} else {
 		log.Printf("Semantic search disabled: VERTEX_SEARCH_PROJECT / VERTEX_SEARCH_DATASTORE are not set")

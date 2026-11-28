@@ -500,19 +500,36 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 	if err != nil {
 		return nil, err
 	}
-	s.SyncIssue(is.Id)
+	for _, c := range changes {
+		if c.field == "title" || c.field == "description" { // the only indexed text
+			s.SyncIssue(is.Id)
+			break
+		}
+	}
 	return connect.NewResponse(&jirav1.UpdateIssueResponse{Issue: is}), nil
 }
 
 func (s *IssueService) DeleteIssue(ctx context.Context, req *connect.Request[jirav1.DeleteIssueRequest]) (*connect.Response[jirav1.DeleteIssueResponse], error) {
-	// parent_id cascades, so sub-tasks vanish with the issue; collect them to de-index too.
-	gone := s.withDescendants(ctx, req.Msg.Id)
-	res, err := s.Store.Exec(ctx, `DELETE FROM issues WHERE id = ?`, req.Msg.Id)
+	tx, err := s.Store.BeginTx(ctx)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer tx.Rollback()
+	// parent_id cascades, so sub-tasks vanish with the issue. Collect them in the same transaction as the
+	// delete so none can slip in between, and de-index them too.
+	gone, err := withDescendants(ctx, tx, s.Search != nil, req.Msg.Id)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	res, err := tx.Exec(ctx, `DELETE FROM issues WHERE id = ?`, req.Msg.Id)
 	if err != nil {
 		return nil, errInternal(err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, errNotFound("issue")
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errInternal(err)
 	}
 	for _, id := range gone {
 		s.SyncIssue(id)
@@ -773,25 +790,31 @@ func (s *IssueService) SearchIssues(ctx context.Context, req *connect.Request[ji
 	return connect.NewResponse(out), nil
 }
 
-// withDescendants returns id plus every issue below it via parent_id. Only needed (and only queried) when
-// semantic search is on; on a read error it returns just id.
-func (d *Deps) withDescendants(ctx context.Context, id string) []string {
+// withDescendants returns id plus every issue below it via parent_id. The walk only runs when index is
+// true (semantic search on); otherwise just id comes back.
+func withDescendants(ctx context.Context, tx *db.Tx, index bool, id string) ([]string, error) {
 	out := []string{id}
-	if d.Search == nil {
-		return out
+	if !index {
+		return out, nil
 	}
 	for next := 0; next < len(out); next++ {
-		rows, err := d.Store.Query(ctx, `SELECT id FROM issues WHERE parent_id = ?`, out[next])
+		rows, err := tx.Query(ctx, `SELECT id FROM issues WHERE parent_id = ?`, out[next])
 		if err != nil {
-			return out
+			return nil, err
 		}
 		for rows.Next() {
 			var c string
-			if rows.Scan(&c) == nil {
-				out = append(out, c)
+			if err := rows.Scan(&c); err != nil {
+				rows.Close()
+				return nil, err
 			}
+			out = append(out, c)
 		}
-		rows.Close()
+		err = rows.Err()
+		rows.Close() // release the connection before the next statement
+		if err != nil {
+			return nil, err
+		}
 	}
-	return out
+	return out, nil
 }

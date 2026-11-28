@@ -3,7 +3,7 @@ import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { Issue, IssuePriority, IssueType } from '../../../gen/jira/v1/jira_pb';
-import { plainMatch, relatedIdsFor, semanticMatches } from '../../core/semantic-search';
+import { issueSearch } from '../../core/semantic-search';
 import { ProjectStore } from '../../core/project.store';
 import { rankAt } from '../../core/rank';
 import { Rpc, errorMessage } from '../../core/rpc.service';
@@ -87,7 +87,7 @@ import { TPipe } from '../../core/i18n';
               </header>
               <div class="list" cdkDropList [id]="st.id" [cdkDropListData]="st.id" (cdkDropListDropped)="drop($event)">
                 @for (i of columns().get(st.id) ?? []; track i.id) {
-                  <app-issue-card cdkDrag [cdkDragData]="i" [issue]="i" [epics]="epicMap()" [related]="relatedIds().has(i.id)" (click)="open(i)" (keydown.enter)="open(i)">
+                  <app-issue-card cdkDrag [cdkDragData]="i" [issue]="i" [epics]="epicMap()" [related]="find.relatedIds().has(i.id)" (click)="open(i)" (keydown.enter)="open(i)">
                     <div *cdkDragPlaceholder class="drop-zone">{{ 'Drop to move to {name}' | t: { name: st.name } }}</div>
                   </app-issue-card>
                 }
@@ -122,24 +122,22 @@ export class Board {
   /** Filtered issues grouped by status, each column ordered by rank. */
   protected readonly columns = computed(() => {
     const q = this.search().trim().toLowerCase();
-    const sem = this.relatedIds();
     const map = new Map<string, Issue[]>();
     for (const i of this.issues()) {
       if (i.type === IssueType.EPIC) continue;
       if (this.type() && i.type !== this.type()) continue;
       if (this.priority() && i.priority !== (this.priority() as IssuePriority)) continue;
       if (this.epic() && i.epicId !== this.epic()) continue;
-      if (q && !plainMatch(i, q) && !sem.has(i.id)) continue;
+      if (!this.find.shows(i)) continue;
       (map.get(i.statusId) ?? map.set(i.statusId, []).get(i.statusId)!).push(i);
     }
     for (const l of map.values()) l.sort((a, b) => a.rank - b.rank);
     return map;
   });
 
-  private readonly semantic = semanticMatches(() => this.search());
 
-  /** Ids shown only because semantic search matched them (the plain filter did not). */
-  protected readonly relatedIds = computed(() => relatedIdsFor(this.search(), this.semantic()));
+  /** Text filter + semantic hits; `find.relatedIds` marks cards shown only by the semantic index. */
+  protected readonly find = issueSearch(() => this.search());
 
   constructor() {
     effect(() => {
