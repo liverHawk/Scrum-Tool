@@ -65,12 +65,13 @@ func setupGoogle(t *testing.T, allowed []string, user map[string]any) *googleEnv
 	g := newFakeGoogle(user)
 	t.Cleanup(g.Close)
 
-	mux := service.NewMux(&service.Deps{Store: store, GoogleOAuth: true})
-	auth.NewGoogle(store, auth.GoogleConfig{
+	gg := auth.NewGoogle(store, auth.GoogleConfig{
 		ClientID: "cid", ClientSecret: "secret", RedirectURL: "http://app.test/auth/google/callback", Allowed: allowed,
 		Endpoint:    oauth2.Endpoint{AuthURL: g.URL + "/auth", TokenURL: g.URL + "/token"},
 		UserInfoURL: g.URL + "/userinfo",
-	}).Routes(mux)
+	})
+	mux := service.NewMux(&service.Deps{Store: store, GoogleOAuth: true, Allowed: gg.IsAllowed})
+	gg.Routes(mux)
 	app := httptest.NewServer(mux)
 	t.Cleanup(app.Close)
 
@@ -246,5 +247,143 @@ func TestGoogleConcurrentTabs(t *testing.T) {
 	resp := e.callback(t, "code=c&state="+url.QueryEscape(first))
 	if resp.Header.Get("Location") != "/" {
 		t.Fatalf("first tab's callback failed after a second login started: %q", resp.Header.Get("Location"))
+	}
+}
+
+// Removing someone from ALLOWED_EMAILS must lock them out of an already-open session.
+func TestSessionRejectedWhenEmailNoLongerAllowed(t *testing.T) {
+	e := setupGoogle(t, []string{"still@gmail.com"}, map[string]any{"sub": "s", "email": "still@gmail.com", "email_verified": true})
+	ctx := context.Background()
+	for _, u := range []struct{ id, email string }{{"u1", "still@gmail.com"}, {"u2", "removed@gmail.com"}} {
+		if _, err := e.store.Exec(ctx, `INSERT INTO users (id, email, name, created_at) VALUES (?, ?, 'n', 'x')`, u.id, u.email); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(userID string) error {
+		tok, _, err := auth.CreateSession(ctx, e.store, userID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := jirav1connect.NewAuthServiceClient(&http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+			r.Header.Set("Authorization", "Bearer "+tok)
+			return http.DefaultTransport.RoundTrip(r)
+		})}, e.app.URL)
+		_, err = c.GetMe(ctx, connect.NewRequest(&jirav1.GetMeRequest{}))
+		return err
+	}
+	if err := call("u1"); err != nil {
+		t.Fatalf("allowed user should pass: %v", err)
+	}
+	if err := call("u2"); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("removed user must be rejected, got %v", err)
+	}
+}
+
+// A returning Google user whose primary email changed keeps their account and gets the new email.
+func TestGoogleFollowsEmailChange(t *testing.T) {
+	e := setupGoogle(t, []string{"new@gmail.com"}, map[string]any{"sub": "sub-x", "email": "new@gmail.com", "email_verified": true})
+	ctx := context.Background()
+	if _, err := e.store.Exec(ctx, `INSERT INTO users (id, email, google_sub, name, created_at) VALUES ('u1', 'old@gmail.com', 'sub-x', 'X', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	if loc := e.callback(t, "code=c&state="+url.QueryEscape(e.start(t))).Header.Get("Location"); loc != "/" {
+		t.Fatalf("sign-in failed: %q", loc)
+	}
+	var email string
+	_ = e.store.QueryRow(ctx, `SELECT email FROM users WHERE id = 'u1'`).Scan(&email)
+	if email != "new@gmail.com" {
+		t.Fatalf("email should follow Google, got %q", email)
+	}
+}
+
+// The unique index on google_sub is what makes concurrent first sign-ins safe.
+func TestGoogleSubIsUnique(t *testing.T) {
+	e := setupGoogle(t, nil, map[string]any{"sub": "s", "email": "a@gmail.com", "email_verified": true})
+	ctx := context.Background()
+	if _, err := e.store.Exec(ctx, `INSERT INTO users (id, email, google_sub, name, created_at) VALUES ('u1', 'a@x', 'dup', 'n', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.Exec(ctx, `INSERT INTO users (id, email, google_sub, name, created_at) VALUES ('u2', 'b@x', 'dup', 'n', 'x')`); err == nil {
+		t.Fatal("two users with the same google_sub must be rejected")
+	}
+	// Password-era rows (empty google_sub) are exempt.
+	for _, id := range []string{"u3", "u4"} {
+		if _, err := e.store.Exec(ctx, `INSERT INTO users (id, email, name, created_at) VALUES (?, ?, 'n', 'x')`, id, id+"@x"); err != nil {
+			t.Fatalf("empty google_sub must stay allowed: %v", err)
+		}
+	}
+}
+
+// If the account's new email already belongs to another user we can't follow it; refuse rather than leave
+// a stale email that the per-request allow-list check would reject.
+func TestGoogleEmailChangeIntoTakenAddressIsRefused(t *testing.T) {
+	e := setupGoogle(t, []string{"new@gmail.com"}, map[string]any{"sub": "sub-x", "email": "new@gmail.com", "email_verified": true})
+	ctx := context.Background()
+	for _, q := range []string{
+		`INSERT INTO users (id, email, google_sub, name, created_at) VALUES ('u1', 'old@gmail.com', 'sub-x', 'X', 'x')`,
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u2', 'new@gmail.com', 'Y', 'x')`,
+	} {
+		if _, err := e.store.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if loc := e.callback(t, "code=c&state="+url.QueryEscape(e.start(t))).Header.Get("Location"); loc != "/login?error=conflict" {
+		t.Fatalf("want error=conflict, got %q", loc)
+	}
+}
+
+// Duplicate google_sub rows from before the unique index must not stop the migration from applying.
+func TestMigrationDedupesGoogleSub(t *testing.T) {
+	ctx := context.Background()
+	path := "file:" + t.TempDir() + "/m.db"
+	store, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a pre-003 database: drop the index, add duplicates, forget the migration, reopen.
+	for _, q := range []string{
+		`DROP INDEX idx_users_google_sub`,
+		`INSERT INTO users (id, email, google_sub, name, created_at) VALUES ('a', 'a@x', 'dup', 'n', '2024-01-01')`,
+		`INSERT INTO users (id, email, google_sub, name, created_at) VALUES ('b', 'b@x', 'dup', 'n', '2024-02-01')`,
+		`DELETE FROM schema_migrations WHERE version LIKE '003%'`,
+	} {
+		if _, err := store.DB.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	store.Close()
+
+	store, err = db.Open(path)
+	if err != nil {
+		t.Fatalf("migration must cope with duplicates: %v", err)
+	}
+	defer store.Close()
+	var kept, cleared string
+	_ = store.QueryRow(ctx, `SELECT google_sub FROM users WHERE id = 'a'`).Scan(&kept)
+	_ = store.QueryRow(ctx, `SELECT google_sub FROM users WHERE id = 'b'`).Scan(&cleared)
+	if kept != "dup" || cleared != "" {
+		t.Fatalf("oldest row keeps google_sub, the rest are cleared: kept=%q cleared=%q", kept, cleared)
+	}
+}
+
+// A removed user loses every session, not just the one that was used, so re-adding the address later
+// can't revive an old device.
+func TestRemovedUserLosesAllSessions(t *testing.T) {
+	e := setupGoogle(t, []string{"someone-else@gmail.com"}, map[string]any{"sub": "s", "email": "x@gmail.com", "email_verified": true})
+	ctx := context.Background()
+	if _, err := e.store.Exec(ctx, `INSERT INTO users (id, email, name, created_at) VALUES ('u1', 'gone@gmail.com', 'n', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	laptop, _, _ := auth.CreateSession(ctx, e.store, "u1")
+	phone, _, _ := auth.CreateSession(ctx, e.store, "u1")
+	c := jirav1connect.NewAuthServiceClient(&http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		r.Header.Set("Authorization", "Bearer "+laptop)
+		return http.DefaultTransport.RoundTrip(r)
+	})}, e.app.URL)
+	if _, err := c.GetMe(ctx, connect.NewRequest(&jirav1.GetMeRequest{})); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("want Unauthenticated, got %v", err)
+	}
+	if u, err := auth.LookupUser(ctx, e.store, phone); err != nil || u != nil {
+		t.Fatalf("the other device's session must be gone too: %v %v", u, err)
 	}
 }

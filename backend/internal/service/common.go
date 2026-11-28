@@ -23,6 +23,8 @@ type Deps struct {
 	SecureCookie bool
 	Gemini       *Gemini // nil when GEMINI_API_KEY is unset
 	Search       *Search // nil when VERTEX_SEARCH_* is unset
+	// Allowed, when set, is re-checked on every authenticated request (see auth.NewInterceptor).
+	Allowed func(email string) bool
 
 	syncOnce    sync.Once
 	syncMu      sync.Mutex

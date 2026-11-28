@@ -12,7 +12,7 @@ import (
 // NewMux mounts every ConnectRPC service behind the auth interceptor.
 func NewMux(d *Deps) *http.ServeMux {
 	opts := []connect.HandlerOption{
-		connect.WithInterceptors(auth.NewInterceptor(d.Store)),
+		connect.WithInterceptors(auth.NewInterceptor(d.Store, d.Allowed)),
 		connect.WithReadMaxBytes(4 << 20),
 	}
 	mux := http.NewServeMux()

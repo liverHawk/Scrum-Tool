@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -124,8 +125,10 @@ var publicProcedures = map[string]bool{
 }
 
 // NewInterceptor returns a unary interceptor that authenticates requests.
-// Public procedures pass through; all others require a valid session.
-func NewInterceptor(s *db.Store) connect.UnaryInterceptorFunc {
+// Public procedures pass through; all others require a valid session. When allow is non-nil, a session
+// whose user's email no longer passes it is revoked and rejected, so shrinking ALLOWED_EMAILS locks
+// people out on their next request instead of when their session expires.
+func NewInterceptor(s *db.Store, allow func(email string) bool) connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			token := TokenFromHeader(req.Header())
@@ -133,6 +136,14 @@ func NewInterceptor(s *db.Store) connect.UnaryInterceptorFunc {
 				user, err := LookupUser(ctx, s, token)
 				if err != nil {
 					return nil, connect.NewError(connect.CodeInternal, err)
+				}
+				if user != nil && allow != nil && !allow(user.Email) {
+					// Revoke all of the user's sessions, not just this one, so re-adding the address later
+					// can't revive an old device's session.
+					if _, derr := s.Exec(ctx, `DELETE FROM sessions WHERE user_id = ?`, user.Id); derr != nil {
+						log.Printf("auth: revoking sessions of %s failed: %v", user.Id, derr)
+					}
+					user = nil
 				}
 				if user != nil {
 					ctx = context.WithValue(ctx, ctxKey{}, user)
