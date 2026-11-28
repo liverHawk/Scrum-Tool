@@ -205,7 +205,7 @@ export class Backlog {
     return p ? this.load(p.id) : Promise.resolve();
   }
 
-  /** Number of non-epic issues under an epic ('' = all issues). */
+  /** Number of non-epic issues under an epic ('' = all issues), counting open work only: the backlog does not load closed sprints. */
   protected epicCount(epicId: string): number {
     return this.issues().filter((i) => i.type !== IssueType.EPIC && (!epicId || i.epicId === epicId)).length;
   }

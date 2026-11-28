@@ -32,7 +32,7 @@ type Store struct {
 
 func Open(databaseURL string) (*Store, error) {
 	if databaseURL == "" {
-		databaseURL = "file:jira.db?_pragma=busy_timeout(5000)"
+		databaseURL = "file:jira.db"
 	}
 
 	dialect := DialectSQLite
@@ -40,6 +40,14 @@ func Open(databaseURL string) (*Store, error) {
 	if strings.HasPrefix(databaseURL, "postgres://") || strings.HasPrefix(databaseURL, "postgresql://") {
 		dialect = DialectPostgres
 		driverName = "pgx"
+	}
+
+	if dialect == DialectSQLite {
+		// Connection-level pragmas go in the DSN so every pooled connection gets them; a one-off Exec
+		// only reaches whichever connection runs it (foreign keys, and so ON DELETE CASCADE, were off on
+		// the rest).
+		databaseURL = withPragma(databaseURL, "foreign_keys", "foreign_keys(1)")
+		databaseURL = withPragma(databaseURL, "busy_timeout", "busy_timeout(5000)")
 	}
 
 	sqlDB, err := sql.Open(driverName, databaseURL)
@@ -53,10 +61,6 @@ func Open(databaseURL string) (*Store, error) {
 			sqlDB.SetMaxOpenConns(1)
 		} else {
 			sqlDB.SetMaxOpenConns(4)
-		}
-		if _, err := sqlDB.Exec("PRAGMA foreign_keys = ON;"); err != nil {
-			sqlDB.Close()
-			return nil, fmt.Errorf("enable foreign keys: %w", err)
 		}
 		if !strings.Contains(databaseURL, ":memory:") {
 			if _, err := sqlDB.Exec("PRAGMA journal_mode = WAL;"); err != nil {
@@ -72,6 +76,18 @@ func Open(databaseURL string) (*Store, error) {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	return s, nil
+}
+
+// withPragma adds `_pragma=<value>` to a SQLite DSN unless the DSN already sets that pragma.
+func withPragma(dsn, name, value string) string {
+	if strings.Contains(dsn, "_pragma="+name) {
+		return dsn
+	}
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	return dsn + sep + "_pragma=" + value
 }
 
 func (s *Store) Close() error {

@@ -4,7 +4,7 @@ import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import {
-  Comment, Issue, IssueHistory, IssueLink, IssueType, LinkType, StatusCategory, SuggestedSubtask,
+  Comment, Issue, IssueHistory, IssueLink, IssueType, LinkType, SprintStatus, StatusCategory, SuggestedSubtask,
 } from '../../../gen/jira/v1/jira_pb';
 import { AuthStore } from '../../core/auth.store';
 import { renderMarkdown } from '../../core/markdown';
@@ -442,13 +442,19 @@ export class IssueDialog {
   }
   protected setLabels(ids: string[]): Promise<void> { return this.update({ labelIds: ids, updateLabels: true }); }
 
+  /** Sub-tasks join the parent's sprint, except a closed one (the server rejects that): then the backlog. */
+  private subtaskSprint(): string {
+    const id = this.data()?.issue?.sprintId ?? '';
+    return this.store.sprints().find((s) => s.id === id)?.status === SprintStatus.CLOSED ? '' : id;
+  }
+
   protected addSubtask(title: string): Promise<void> {
     const p = this.store.current();
     if (!p || !title.trim()) return Promise.resolve();
     this.newSubtask = '';
     return this.run(() => this.rpc.issue.createIssue({
       projectId: p.id, title, type: IssueType.SUBTASK, parentId: this.input.issueId,
-      epicId: this.data()?.issue?.epicId ?? '', sprintId: this.data()?.issue?.sprintId ?? '',
+      epicId: this.data()?.issue?.epicId ?? '', sprintId: this.subtaskSprint(),
     }));
   }
 
@@ -462,7 +468,7 @@ export class IssueDialog {
     this.suggestions.update((l) => l.filter((x) => x !== s));
     void this.run(() => this.rpc.issue.createIssue({
       projectId: this.store.current()!.id, title: s.title, description: s.description, type: IssueType.SUBTASK,
-      parentId: this.input.issueId, epicId: this.data()?.issue?.epicId ?? '', sprintId: this.data()?.issue?.sprintId ?? '',
+      parentId: this.input.issueId, epicId: this.data()?.issue?.epicId ?? '', sprintId: this.subtaskSprint(),
     }));
   }
 
@@ -473,9 +479,26 @@ export class IssueDialog {
   }
   protected removeComment(c: Comment): Promise<void> { return this.run(() => this.rpc.issue.deleteComment({ id: c.id })); }
 
-  protected addLink(): Promise<void> {
-    const target = this.linkTarget();
-    if (!target) return Promise.resolve();
+  protected async addLink(): Promise<void> {
+    const typed = this.linkQuery().trim();
+    let target = this.linkTarget();
+    if (!target && typed) {
+      // Candidates load on a debounce, so an Enter right after typing can beat them: look the key up now.
+      const p = this.store.current();
+      try {
+        const res = p ? await this.rpc.issue.listIssues({ projectId: p.id, search: typed, pageSize: 1 }) : undefined;
+        const hit = res?.issues.find((i) => i.key.toLowerCase() === typed.toLowerCase() && i.id !== this.input.issueId);
+        target = hit?.id ?? '';
+      } catch (e) {
+        this.error.set(errorMessage(e));
+        return;
+      }
+      if (!target) {
+        this.error.set(this.i18n.t('No issue with key {key}', { key: typed }));
+        return;
+      }
+    }
+    if (!target) return;
     this.linkQuery.set('');
     return this.run(() => this.rpc.issue.createIssueLink({ sourceIssueId: this.input.issueId, targetIssueId: target, linkType: this.linkType }));
   }

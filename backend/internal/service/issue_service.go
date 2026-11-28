@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -260,35 +261,29 @@ func (s *IssueService) GetIssue(ctx context.Context, req *connect.Request[jirav1
 	return connect.NewResponse(out), nil
 }
 
-// olderThan is the keyset condition for rows strictly before (created_at, id) in (created_at, id) order.
-func olderThan(alias string) string {
-	return ` AND (` + alias + `.created_at < ? OR (` + alias + `.created_at = ? AND ` + alias + `.id < ?))`
-}
-
-// listComments returns up to size comments of an issue older than the cursor (nil = from the newest),
-// oldest first, plus a token for the next older page.
-func (s *IssueService) listComments(ctx context.Context, issueID string, size int, cursor []string) ([]*jirav1.Comment, string, error) {
-	q := `SELECT c.id, c.issue_id, c.author_id, u.name, u.avatar_url, c.body, c.created_at
-		FROM comments c JOIN users u ON u.id = c.author_id WHERE c.issue_id = ?`
-	args := []any{issueID}
+// keysetPage runs query (which must end in a WHERE clause on table alias a) newest first by
+// (a.created_at, a.id), starting strictly before cursor (nil = from the newest), and returns up to size
+// rows plus the token for the next, older page.
+func keysetPage[T any](ctx context.Context, s querier, query, a, kind string, args []any, size int, cursor []string,
+	scan func(scanner) (T, error), key func(T) (createdAt, id string)) ([]T, string, error) {
 	if cursor != nil {
-		q += olderThan("c")
+		query += ` AND (` + a + `.created_at < ? OR (` + a + `.created_at = ? AND ` + a + `.id < ?))`
 		args = append(args, cursor[0], cursor[0], cursor[1])
 	}
-	q += ` ORDER BY c.created_at DESC, c.id DESC LIMIT ?`
-	args = append(args, size+1)
-	rows, err := s.Store.Query(ctx, q, args...)
+	query += ` ORDER BY ` + a + `.created_at DESC, ` + a + `.id DESC LIMIT ?`
+	args = append(args, size+1) // one extra row tells whether an older page exists
+	rows, err := s.Query(ctx, query, args...)
 	if err != nil {
 		return nil, "", errInternal(err)
 	}
 	defer rows.Close()
-	var list []*jirav1.Comment
+	var list []T
 	for rows.Next() {
-		var c jirav1.Comment
-		if err := rows.Scan(&c.Id, &c.IssueId, &c.AuthorId, &c.AuthorName, &c.AuthorAvatarUrl, &c.Body, &c.CreatedAt); err != nil {
+		v, err := scan(rows)
+		if err != nil {
 			return nil, "", errInternal(err)
 		}
-		list = append(list, &c)
+		list = append(list, v)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, "", errInternal(err)
@@ -296,49 +291,35 @@ func (s *IssueService) listComments(ctx context.Context, issueID string, size in
 	next := ""
 	if len(list) > size {
 		list = list[:size]
-		last := list[size-1]
-		next = encodeToken("comments", last.CreatedAt, last.Id)
-	}
-	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 { // newest-first query, oldest-first result
-		list[i], list[j] = list[j], list[i]
+		at, id := key(list[size-1])
+		next = encodeToken(kind, at, id)
 	}
 	return list, next, nil
+}
+
+// listComments returns up to size comments of an issue older than the cursor, oldest first, plus a token
+// for the next older page.
+func (s *IssueService) listComments(ctx context.Context, issueID string, size int, cursor []string) ([]*jirav1.Comment, string, error) {
+	list, next, err := keysetPage(ctx, s.Store, `SELECT c.id, c.issue_id, c.author_id, u.name, u.avatar_url, c.body, c.created_at
+		FROM comments c JOIN users u ON u.id = c.author_id WHERE c.issue_id = ?`, "c", "comments", []any{issueID}, size, cursor,
+		func(r scanner) (*jirav1.Comment, error) {
+			var c jirav1.Comment
+			return &c, r.Scan(&c.Id, &c.IssueId, &c.AuthorId, &c.AuthorName, &c.AuthorAvatarUrl, &c.Body, &c.CreatedAt)
+		},
+		func(c *jirav1.Comment) (string, string) { return c.CreatedAt, c.Id })
+	slices.Reverse(list) // fetched newest first, shown oldest first
+	return list, next, err
 }
 
 // listHistory returns up to size history rows of an issue older than the cursor, newest first.
 func (s *IssueService) listHistory(ctx context.Context, issueID string, size int, cursor []string) ([]*jirav1.IssueHistory, string, error) {
-	q := `SELECT h.id, h.issue_id, COALESCE(h.actor_id, ''), COALESCE(u.name, ''), h.field, h.old_value, h.new_value, h.created_at
-		FROM issue_history h LEFT JOIN users u ON u.id = h.actor_id WHERE h.issue_id = ?`
-	args := []any{issueID}
-	if cursor != nil {
-		q += olderThan("h")
-		args = append(args, cursor[0], cursor[0], cursor[1])
-	}
-	q += ` ORDER BY h.created_at DESC, h.id DESC LIMIT ?`
-	args = append(args, size+1)
-	rows, err := s.Store.Query(ctx, q, args...)
-	if err != nil {
-		return nil, "", errInternal(err)
-	}
-	defer rows.Close()
-	var list []*jirav1.IssueHistory
-	for rows.Next() {
-		var h jirav1.IssueHistory
-		if err := rows.Scan(&h.Id, &h.IssueId, &h.ActorId, &h.ActorName, &h.Field, &h.OldValue, &h.NewValue, &h.CreatedAt); err != nil {
-			return nil, "", errInternal(err)
-		}
-		list = append(list, &h)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, "", errInternal(err)
-	}
-	next := ""
-	if len(list) > size {
-		list = list[:size]
-		last := list[size-1]
-		next = encodeToken("history", last.CreatedAt, last.Id)
-	}
-	return list, next, nil
+	return keysetPage(ctx, s.Store, `SELECT h.id, h.issue_id, COALESCE(h.actor_id, ''), COALESCE(u.name, ''), h.field, h.old_value, h.new_value, h.created_at
+		FROM issue_history h LEFT JOIN users u ON u.id = h.actor_id WHERE h.issue_id = ?`, "h", "history", []any{issueID}, size, cursor,
+		func(r scanner) (*jirav1.IssueHistory, error) {
+			var h jirav1.IssueHistory
+			return &h, r.Scan(&h.Id, &h.IssueId, &h.ActorId, &h.ActorName, &h.Field, &h.OldValue, &h.NewValue, &h.CreatedAt)
+		},
+		func(h *jirav1.IssueHistory) (string, string) { return h.CreatedAt, h.Id })
 }
 
 func (s *IssueService) ListComments(ctx context.Context, req *connect.Request[jirav1.ListCommentsRequest]) (*connect.Response[jirav1.ListCommentsResponse], error) {
@@ -513,9 +494,6 @@ func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jir
 		return nil, errInvalid("story_points must be >= 0")
 	}
 	typ := issueTypeToDB(m.Type)
-	if typ == "SUBTASK" && m.ParentId == "" {
-		return nil, errInvalid("a subtask requires parent_id")
-	}
 	if err := s.requireProject(ctx, m.ProjectId); err != nil {
 		return nil, err
 	}
@@ -859,6 +837,12 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
+	// A move may rebalance, which writes every issue of the project. Taking the project row first gives
+	// all moves one lock order (project, then issues), so two rebalancing moves on Postgres queue up
+	// instead of deadlocking on each other's issue rows.
+	if _, err := tx.Exec(ctx, `UPDATE projects SET issue_seq = issue_seq WHERE id = (SELECT project_id FROM issues WHERE id = ?)`, m.Id); err != nil {
+		return nil, errInternal(err)
+	}
 	cur, err := lockIssue(ctx, tx, m.Id)
 	if err != nil {
 		return nil, err
@@ -898,6 +882,8 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 			return nil, errInternal(err)
 		}
 	}
+	// Only the caller learns about a rebalance (via `rebalanced`). Other open screens keep the old scale
+	// until they reload; there is no push channel yet to tell them.
 	rebalanced := false
 	if newRank != cur.Rank {
 		var crowded int

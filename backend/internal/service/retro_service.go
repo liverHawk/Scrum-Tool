@@ -135,11 +135,14 @@ func (s *RetroService) VoteRetroItem(ctx context.Context, req *connect.Request[j
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
-	var n int
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM retro_items WHERE id = ?`, req.Msg.Id).Scan(&n); err != nil {
+	// Write before reading anything: on SQLite a transaction that reads first and then writes gets
+	// SQLITE_BUSY at once (no busy wait) when another writer got in between. The no-op UPDATE takes the
+	// write lock (and the row lock on Postgres) and doubles as the existence check.
+	lock, err := tx.Exec(ctx, `UPDATE retro_items SET votes = votes WHERE id = ?`, req.Msg.Id)
+	if err != nil {
 		return nil, errInternal(err)
 	}
-	if n == 0 {
+	if n, _ := lock.RowsAffected(); n == 0 {
 		return nil, errNotFound("retro item")
 	}
 	var res sql.Result

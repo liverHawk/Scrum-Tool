@@ -27,7 +27,7 @@ type fakeIndex struct {
 	upserts map[string]bool
 	deletes map[string]bool
 	filters []string
-	docs    []string // ids listed by GET .../documents
+	docs    [][2]string // {id, project_id} listed by GET .../documents
 }
 
 func (f *fakeIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -46,8 +46,8 @@ func (f *fakeIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"results": res})
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/documents"):
 		var docs []map[string]any
-		for _, id := range f.docs {
-			docs = append(docs, map[string]any{"id": id})
+		for _, d := range f.docs {
+			docs = append(docs, map[string]any{"id": d[0], "structData": map[string]any{"project_id": d[1]}})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"documents": docs})
 	case r.Method == http.MethodPatch:
@@ -214,7 +214,8 @@ func TestDeleteIssueDeindexesSubtasks(t *testing.T) {
 	fake.wait(t, func() bool { return fake.deletes[parent.Msg.Issue.Id] && fake.deletes[child.Msg.Issue.Id] })
 }
 
-// Documents whose issue no longer exists are removed at reindex instead of lingering forever.
+// Documents whose issue no longer exists are removed at reindex instead of lingering forever, but only
+// for projects this database holds: another deployment sharing the data store keeps its documents.
 func TestReindexRemovesOrphanedDocuments(t *testing.T) {
 	ctx := context.Background()
 	store, err := db.Open("file::memory:")
@@ -225,11 +226,12 @@ func TestReindexRemovesOrphanedDocuments(t *testing.T) {
 	if err := db.SeedIfEmpty(ctx, store); err != nil {
 		t.Fatal(err)
 	}
-	var live string
-	if err := store.QueryRow(ctx, `SELECT id FROM issues LIMIT 1`).Scan(&live); err != nil {
+	var live, pid string
+	if err := store.QueryRow(ctx, `SELECT id, project_id FROM issues LIMIT 1`).Scan(&live, &pid); err != nil {
 		t.Fatal(err)
 	}
-	fake := &fakeIndex{upserts: map[string]bool{}, deletes: map[string]bool{}, docs: []string{live, "gone-issue"}}
+	fake := &fakeIndex{upserts: map[string]bool{}, deletes: map[string]bool{},
+		docs: [][2]string{{live, pid}, {"gone-issue", pid}, {"other-db-issue", "other-db-project"}}}
 	idx := httptest.NewServer(fake)
 	t.Cleanup(idx.Close)
 	deps := &service.Deps{Store: store, Search: service.NewSearchWithClient(idx.URL, idx.Client())}
@@ -240,5 +242,8 @@ func TestReindexRemovesOrphanedDocuments(t *testing.T) {
 	defer fake.mu.Unlock()
 	if fake.deletes[live] {
 		t.Fatal("a live issue's document was deleted")
+	}
+	if fake.deletes["other-db-issue"] || fake.upserts["other-db-issue"] {
+		t.Fatal("a document of a project outside this database was touched")
 	}
 }

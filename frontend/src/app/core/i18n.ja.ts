@@ -198,6 +198,7 @@ export const JA: Record<string, string> = {
   'Remove vote': '投票を取り消す',
   'Show older comments': '以前のコメントを表示',
   'Show more history': 'さらに履歴を表示',
+  'No issue with key {key}': 'キー {key} の課題はありません',
   'Delete item': 'アイテムを削除',
 
   // --- 設定 ---
