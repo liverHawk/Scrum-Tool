@@ -195,8 +195,12 @@ export const JA: Record<string, string> = {
   Try: 'Try',
   'Add to {name}': '{name} に追加',
   'Add to {name}…': '{name} に追加…',
-  'Vote up': '賛成する',
-  'Vote down': '反対する',
+  'Vote': '投票する',
+  'Remove vote': '投票を取り消す',
+  'Show older comments': '以前のコメントを表示',
+  'Show more history': 'さらに履歴を表示',
+  'No issue with key {key}': 'キー {key} の課題はありません',
+  'An issue cannot link to itself': '課題を自分自身にリンクすることはできません',
   'Delete item': 'アイテムを削除',
 
   // --- 設定 ---

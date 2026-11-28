@@ -158,6 +158,9 @@ func (s *ProjectService) DeleteProject(ctx context.Context, req *connect.Request
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
+	if err := lockProject(ctx, tx, p.Id); err != nil {
+		return nil, err
+	}
 	// Read inside the transaction so an issue created concurrently can't be deleted without being de-indexed.
 	var issueIDs []string
 	if s.Search != nil {
@@ -321,22 +324,32 @@ func (s *ProjectService) DeleteStatus(ctx context.Context, req *connect.Request[
 		}
 		return nil, errInternal(err)
 	}
-	var used int
-	if err := s.Store.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE status_id = ?`, st.Id).Scan(&used); err != nil {
-		return nil, errInternal(err)
-	}
-	var total int
-	if err := s.Store.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_statuses WHERE project_id = ?`, st.ProjectId).Scan(&total); err != nil {
-		return nil, errInternal(err)
-	}
-	if total <= 1 {
-		return nil, errInvalid("a project needs at least one status")
-	}
 	tx, err := s.Store.BeginTx(ctx)
 	if err != nil {
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
+	if err := lockProject(ctx, tx, st.ProjectId); err != nil {
+		return nil, err
+	}
+	// Count under the lock: two deletes racing on the last two statuses, or a move into this status,
+	// must see each other.
+	var exists, used, total int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_statuses WHERE id = ?`, st.Id).Scan(&exists); err != nil {
+		return nil, errInternal(err)
+	}
+	if exists == 0 {
+		return nil, errNotFound("status")
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE status_id = ?`, st.Id).Scan(&used); err != nil {
+		return nil, errInternal(err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_statuses WHERE project_id = ?`, st.ProjectId).Scan(&total); err != nil {
+		return nil, errInternal(err)
+	}
+	if total <= 1 {
+		return nil, errInvalid("a project needs at least one status")
+	}
 	if used > 0 {
 		fb := req.Msg.FallbackStatusId
 		if fb == "" || fb == st.Id {
@@ -350,21 +363,8 @@ func (s *ProjectService) DeleteStatus(ctx context.Context, req *connect.Request[
 			return nil, errInvalid("fallback status must belong to the same project")
 		}
 		// Moved issues need status history, or burndown keeps replaying their old status.
-		moved, err := tx.Query(ctx, `SELECT id FROM issues WHERE status_id = ?`, st.Id)
+		ids, err := collectIDs(ctx, tx, `SELECT id FROM issues WHERE status_id = ?`, st.Id)
 		if err != nil {
-			return nil, errInternal(err)
-		}
-		var ids []string
-		for moved.Next() {
-			var id string
-			if err := moved.Scan(&id); err != nil {
-				moved.Close()
-				return nil, errInternal(err)
-			}
-			ids = append(ids, id)
-		}
-		moved.Close()
-		if err := moved.Err(); err != nil {
 			return nil, errInternal(err)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE issues SET status_id = ?, updated_at = ? WHERE status_id = ?`, fb, now(), st.Id); err != nil {

@@ -190,7 +190,8 @@ export class Backlog {
   private async load(projectId: string): Promise<void> {
     const seq = ++this.loadSeq;
     try {
-      const res = await this.rpc.issue.listIssues({ projectId });
+      // Closed sprints only ever grow and are never shown here, so don't fetch their issues.
+      const res = await this.rpc.issue.listIssues({ projectId, openSprintsOnly: true });
       if (seq !== this.loadSeq) return; // a newer load is in flight
       this.issues.set(res.issues);
       this.error.set('');
@@ -204,7 +205,7 @@ export class Backlog {
     return p ? this.load(p.id) : Promise.resolve();
   }
 
-  /** Number of non-epic issues under an epic ('' = all issues). */
+  /** Number of non-epic issues under an epic ('' = all issues), counting open work only: the backlog does not load closed sprints. */
   protected epicCount(epicId: string): number {
     return this.issues().filter((i) => i.type !== IssueType.EPIC && (!epicId || i.epicId === epicId)).length;
   }
@@ -234,8 +235,9 @@ export class Backlog {
     const seq = this.loadSeq;
     this.issues.set(before.map((i) => (i.id === issue.id ? ({ ...i, sprintId, rank } as Issue) : i)));
     try {
-      await this.rpc.issue.moveIssue({ id: issue.id, sprintId, updateSprint: true, rank });
+      const res = await this.rpc.issue.moveIssue({ id: issue.id, sprintId, updateSprint: true, rank });
       this.error.set('');
+      if (res.rebalanced) await this.reload(); // the server renumbered this sprint's ranks
     } catch (e) {
       if (seq === this.loadSeq) this.issues.set(before); // a newer load already replaced the list
       this.error.set(errorMessage(e));

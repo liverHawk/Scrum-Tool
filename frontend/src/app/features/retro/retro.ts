@@ -32,6 +32,7 @@ const COLUMNS = [
     .item { padding: 12px; }
     .item p { margin: 0 0 10px; font: 400 14px/20px Roboto, sans-serif; overflow-wrap: anywhere; }
     .item footer { display: flex; align-items: center; gap: 4px; padding-top: 8px; border-top: 1px solid var(--mat-sys-outline-variant); font: 400 12px/16px Roboto, sans-serif; }
+    .item .voted { color: var(--mat-sys-primary); }
     .item .n { min-width: 16px; text-align: center; font: 500 12px/16px Roboto, sans-serif; }
     .icon-btn { width: 24px; height: 24px; color: var(--mat-sys-on-surface); }
     .icon-btn mat-icon { font-size: 18px; width: 18px; height: 18px; }
@@ -74,9 +75,10 @@ const COLUMNS = [
                   <p>{{ i.content }}</p>
                   <footer>
                     <span class="muted" style="flex:1">{{ i.authorName }}</span>
-                    <button class="icon-btn" (click)="vote(i, 1)" [attr.aria-label]="'Vote up' | t"><mat-icon>arrow_upward</mat-icon></button>
+                    <!-- One vote per person: the button toggles the caller's vote. -->
+                    <button class="icon-btn" [class.voted]="i.votedByMe" [attr.aria-pressed]="i.votedByMe" (click)="vote(i)"
+                      [attr.aria-label]="(i.votedByMe ? 'Remove vote' : 'Vote') | t"><mat-icon>thumb_up</mat-icon></button>
                     <span class="n">{{ i.votes }}</span>
-                    <button class="icon-btn" (click)="vote(i, -1)" [attr.aria-label]="'Vote down' | t"><mat-icon>arrow_downward</mat-icon></button>
                     <button class="icon-btn" (click)="remove(i)" [attr.aria-label]="'Delete item' | t"><mat-icon>delete_outline</mat-icon></button>
                   </footer>
                 </div>
@@ -157,7 +159,7 @@ export class Retro {
     this.drafts[category] = '';
     return this.mutate(() => this.rpc.retro.createRetroItem({ sprintId: this.sprintId(), category, content }));
   }
-  protected vote(i: RetroItem, delta: number): Promise<void> { return this.mutate(() => this.rpc.retro.voteRetroItem({ id: i.id, delta })); }
+  protected vote(i: RetroItem): Promise<void> { return this.mutate(() => this.rpc.retro.voteRetroItem({ id: i.id, delta: i.votedByMe ? -1 : 1 })); }
   protected remove(i: RetroItem): Promise<void> { return this.mutate(() => this.rpc.retro.deleteRetroItem({ id: i.id })); }
 
   protected async summarize(): Promise<void> {

@@ -104,6 +104,11 @@ func SeedIfEmpty(ctx context.Context, s *Store) error {
 	ts := func(offsetDays int) string {
 		return now.AddDate(0, 0, offsetDays).Format(time.RFC3339)
 	}
+	// Comments and history use the services' fixed-width nanosecond format, which keeps their string
+	// order chronological (see migration 006).
+	tsN := func(offsetDays int) string {
+		return now.AddDate(0, 0, offsetDays).Format("2006-01-02T15:04:05.000000000Z")
+	}
 
 	sp1 := uuid.NewString()
 	sp2 := uuid.NewString()
@@ -239,7 +244,7 @@ func SeedIfEmpty(ctx context.Context, s *Store) error {
 	// Comment
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO comments (id, issue_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)`,
-		uuid.NewString(), i9, demoID, "Let's make sure the UI displays a clear setup hint if `GEMINI_API_KEY` is not configured.", ts(-2),
+		uuid.NewString(), i9, demoID, "Let's make sure the UI displays a clear setup hint if `GEMINI_API_KEY` is not configured.", tsN(-2),
 	); err != nil {
 		return err
 	}
@@ -248,15 +253,15 @@ func SeedIfEmpty(ctx context.Context, s *Store) error {
 	histories := []struct {
 		issueID, actorID, field, oldVal, newVal, created string
 	}{
-		{i8, demoID, "sprint_id", "", sp3, ts(-5)},
-		{i9, demoID, "sprint_id", "", sp3, ts(-5)},
-		{i10, demoID, "sprint_id", "", sp3, ts(-5)},
-		{i11, demoID, "sprint_id", "", sp3, ts(-5)},
-		{i8, demoID, "status_id", stTodo, stProg, ts(-4)},
-		{i8, demoID, "status_id", stProg, stDone, ts(-2)},
-		{i9, aliceID, "status_id", stTodo, stProg, ts(-3)},
-		{i9, aliceID, "status_id", stProg, stRev, ts(-1)},
-		{i10, demoID, "status_id", stTodo, stProg, ts(-2)},
+		{i8, demoID, "sprint_id", "", sp3, tsN(-5)},
+		{i9, demoID, "sprint_id", "", sp3, tsN(-5)},
+		{i10, demoID, "sprint_id", "", sp3, tsN(-5)},
+		{i11, demoID, "sprint_id", "", sp3, tsN(-5)},
+		{i8, demoID, "status_id", stTodo, stProg, tsN(-4)},
+		{i8, demoID, "status_id", stProg, stDone, tsN(-2)},
+		{i9, aliceID, "status_id", stTodo, stProg, tsN(-3)},
+		{i9, aliceID, "status_id", stProg, stRev, tsN(-1)},
+		{i10, demoID, "status_id", stTodo, stProg, tsN(-2)},
 	}
 	for _, h := range histories {
 		if _, err := tx.Exec(ctx,

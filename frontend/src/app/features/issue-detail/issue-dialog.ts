@@ -1,10 +1,11 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { FormsModule } from '@angular/forms';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import {
-  Comment, Issue, IssueHistory, IssueLink, IssueType, LinkType, StatusCategory, SuggestedSubtask,
+  Comment, Issue, IssueHistory, IssueLink, IssueType, LinkType, SprintStatus, StatusCategory, SuggestedSubtask,
 } from '../../../gen/jira/v1/jira_pb';
 import { AuthStore } from '../../core/auth.store';
 import { renderMarkdown } from '../../core/markdown';
@@ -12,6 +13,7 @@ import { ProjectStore } from '../../core/project.store';
 import { Rpc, errorMessage } from '../../core/rpc.service';
 import { FIBONACCI, ISSUE_TYPES, PRIORITIES, PRIORITY_META, TYPE_META } from '../../core/ui';
 import { I18n, TPipe } from '../../core/i18n';
+import { keepOlderPages } from './keep-pages';
 
 const LINK_LABEL: Record<number, string> = {
   [LinkType.BLOCKS]: 'blocks',
@@ -83,6 +85,7 @@ const LINK_LABEL: Record<number, string> = {
     .bubble .who .muted { font-weight: 400; }
     .btn-row { display: flex; justify-content: flex-end; margin-top: 8px; }
     .btn-row .btn { height: 32px; padding: 0 14px; font-size: 12px; }
+    .more { height: 28px; padding: 0 12px; font-size: 12px; margin: 4px 0 8px; }
     .history { margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--mat-sys-outline-variant); font: 400 12px/20px Roboto, sans-serif; }
     .history b { display: block; font-weight: 500; margin-bottom: 2px; }
 
@@ -130,9 +133,11 @@ const LINK_LABEL: Record<number, string> = {
             </div>
           }
 
+          <!-- Epics and sub-tasks can't take sub-tasks, but older data may still have some: list those, offer no adding. -->
+          @if (canHaveSubtasks() || d.subtasks.length) {
           <h3>{{ 'Subtasks' | t }} @if (d.subtasks.length) { <span class="chip">{{ '{done}/{total} done' | t: { done: doneCount(), total: d.subtasks.length } }}</span> }
             <span class="grow"></span>
-            <button class="ai" (click)="breakdown()" [disabled]="aiBusy()"><mat-icon>auto_awesome</mat-icon>{{ 'Break down with AI' | t }}</button>
+            @if (canHaveSubtasks()) { <button class="ai" (click)="breakdown()" [disabled]="aiBusy()"><mat-icon>auto_awesome</mat-icon>{{ 'Break down with AI' | t }}</button> }
           </h3>
           @for (s of d.subtasks; track s.id) {
             <div class="box sub" [class.done]="isDone(s)">
@@ -140,10 +145,12 @@ const LINK_LABEL: Record<number, string> = {
               <span class="t">{{ s.title }}</span>
             </div>
           }
+          @if (canHaveSubtasks()) {
           <div class="add">
             <input [placeholder]="'Add a subtask' | t" [attr.aria-label]="'New subtask' | t" [(ngModel)]="newSubtask" (keydown.enter)="addSubtask(newSubtask)" />
             <button class="btn tonal" (click)="addSubtask(newSubtask)" [disabled]="!newSubtask.trim()">{{ 'Add' | t }}</button>
           </div>
+          }
           @if (suggestions().length) {
             <div class="suggest">
               <div class="lbl"><mat-icon>auto_awesome</mat-icon>{{ 'AI subtask suggestions' | t }}</div>
@@ -152,6 +159,7 @@ const LINK_LABEL: Record<number, string> = {
                   <button class="btn sm tonal" style="height:24px;padding:0 10px;font-size:11px" (click)="addSuggested(s)">{{ 'Add' | t }}</button></div>
               }
             </div>
+          }
           }
 
           <h3>{{ 'Linked issues' | t }}</h3>
@@ -166,14 +174,17 @@ const LINK_LABEL: Record<number, string> = {
             <label class="sel"><select [attr.aria-label]="'Link type' | t" [ngModel]="linkType" (ngModelChange)="linkType = +$event">
               @for (t of linkTypes; track t) { <option [ngValue]="t">{{ linkLabel[t] | t }}</option> }
             </select><mat-icon>expand_more</mat-icon></label>
-            <input [placeholder]="'Search issue key (e.g. DEMO-19)' | t" [attr.aria-label]="'Linked issue' | t" list="link-candidates" [ngModel]="linkQuery()" (ngModelChange)="linkQuery.set($event)" (keydown.enter)="addLink()" />
+            <input [placeholder]="'Search issue key (e.g. DEMO-19)' | t" [attr.aria-label]="'Linked issue' | t" list="link-candidates" (focus)="linkActive.set(true)" [ngModel]="linkQuery()" (ngModelChange)="linkQuery.set($event)" (keydown.enter)="addLink()" />
             <datalist id="link-candidates">
               @for (i of linkCandidates(); track i.id) { <option [value]="i.key">{{ i.title }}</option> }
             </datalist>
-            <button class="btn tonal" (click)="addLink()" [disabled]="!linkTarget()">{{ 'Link' | t }}</button>
+            <button class="btn tonal" (click)="addLink()" [disabled]="!linkQuery().trim()">{{ 'Link' | t }}</button>
           </div>
 
           <h3>{{ 'Comments' | t }}</h3>
+          @if (d.commentsPageToken) {
+            <button class="btn tonal more" (click)="olderComments()" [disabled]="paging()">{{ 'Show older comments' | t }}</button>
+          }
           @for (c of d.comments; track c.id) {
             <div class="comment">
               <span class="avatar">{{ initials(c.authorName) }}</span>
@@ -192,6 +203,9 @@ const LINK_LABEL: Record<number, string> = {
           <div class="history">
             <b>{{ 'History' | t }}</b>
             @for (h of d.history; track h.id) { <div class="muted">{{ h.actorName || ('system' | t) }} {{ describe(h) }} · {{ i18n.shortDate(h.createdAt, true) }}</div> }
+            @if (d.historyPageToken) {
+              <button class="btn tonal more" (click)="moreHistory()" [disabled]="paging()">{{ 'Show more history' | t }}</button>
+            }
           </div>
         </div>
 
@@ -202,7 +216,8 @@ const LINK_LABEL: Record<number, string> = {
             </select><mat-icon>expand_more</mat-icon></span></div>
           <div class="field"><label for="f-type">{{ 'Type' | t }}</label>
             <span class="sel"><select id="f-type" (change)="update({ type: +$any($event.target).value })">
-              @for (t of types; track t) { <option [value]="t" [selected]="t === d.issue!.type">{{ typeMeta[t].label | t }}</option> }
+              <!-- Sub-task needs a parent, so only an existing sub-task offers it (picking another type detaches it). -->
+              @for (t of types; track t) { @if (t !== subtaskType || d.issue!.type === subtaskType) { <option [value]="t" [selected]="t === d.issue!.type">{{ typeMeta[t].label | t }}</option> } }
             </select><mat-icon>expand_more</mat-icon></span></div>
           <div class="field"><label for="f-prio">{{ 'Priority' | t }}</label>
             <span class="sel"><select id="f-prio" (change)="update({ priority: +$any($event.target).value })">
@@ -275,10 +290,20 @@ export class IssueDialog {
   protected readonly priorities = PRIORITIES;
   protected readonly fib = FIBONACCI;
   protected readonly epicType = IssueType.EPIC;
+  protected readonly subtaskType = IssueType.SUBTASK;
+  /** Only Stories, Tasks and Bugs take sub-tasks (the server enforces a one-level tree). */
+  protected readonly canHaveSubtasks = computed(() => {
+    const t = this.data()?.issue?.type;
+    return t !== undefined && t !== IssueType.EPIC && t !== IssueType.SUBTASK;
+  });
   protected readonly linkLabel = LINK_LABEL;
   protected readonly linkTypes = [LinkType.BLOCKS, LinkType.BLOCKED_BY, LinkType.RELATES_TO, LinkType.DUPLICATES];
 
-  protected readonly data = signal<{ issue?: Issue; subtasks: Issue[]; comments: Comment[]; links: IssueLink[]; history: IssueHistory[] } | null>(null);
+  protected readonly data = signal<{
+    issue?: Issue; subtasks: Issue[]; comments: Comment[]; links: IssueLink[]; history: IssueHistory[];
+    commentsPageToken: string; historyPageToken: string;
+  } | null>(null);
+  protected readonly paging = signal(false);
   protected readonly epics = signal<Issue[]>([]);
   protected readonly candidates = signal<Issue[]>([]);
   protected readonly error = signal('');
@@ -297,6 +322,8 @@ export class IssueDialog {
   protected newComment = '';
   protected linkType: number = LinkType.RELATES_TO;
   protected readonly linkQuery = signal('');
+  /** Set when the link input first gets focus; candidates aren't fetched before that. */
+  protected readonly linkActive = signal(false);
   /** The candidate whose key matches what was typed (e.g. DEMO-19). */
   protected readonly linkTarget = computed(() => {
     const q = this.linkQuery().trim().toLowerCase();
@@ -307,24 +334,78 @@ export class IssueDialog {
   constructor() {
     this.ref.backdropClick().subscribe(() => this.close());
     void this.load();
-    void this.loadLookups();
+    void this.loadEpics();
+    // Link candidates come from the server as the user types, not from a full issue list per dialog,
+    // and only once the link input is used (most dialog opens never link anything).
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    effect((onCleanup) => {
+      const q = this.linkQuery().trim();
+      if (!this.linkActive()) return;
+      timer = setTimeout(() => void this.loadCandidates(q), q ? 200 : 0);
+      onCleanup(() => clearTimeout(timer));
+    });
+  }
+
+  /** Prepends the next page of older comments (GetIssue only returns the latest ones). */
+  protected async olderComments(): Promise<void> {
+    const d = this.data();
+    if (!d?.commentsPageToken || this.paging()) return;
+    this.paging.set(true);
+    try {
+      const r = await this.rpc.issue.listComments({ issueId: this.input.issueId, pageToken: d.commentsPageToken });
+      // A reload (after an edit) replaces data with fresh latest pages; drop this stale page then.
+      if (this.data() === d) this.data.set({ ...d, comments: [...r.comments, ...d.comments], commentsPageToken: r.nextPageToken });
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    } finally {
+      this.paging.set(false);
+    }
+  }
+
+  /** Appends the next page of older history rows. */
+  protected async moreHistory(): Promise<void> {
+    const d = this.data();
+    if (!d?.historyPageToken || this.paging()) return;
+    this.paging.set(true);
+    try {
+      const r = await this.rpc.issue.listIssueHistory({ issueId: this.input.issueId, pageToken: d.historyPageToken });
+      if (this.data() === d) this.data.set({ ...d, history: [...d.history, ...r.history], historyPageToken: r.nextPageToken });
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    } finally {
+      this.paging.set(false);
+    }
   }
 
   private async load(): Promise<void> {
     try {
-      this.data.set(await this.rpc.issue.getIssue({ id: this.input.issueId }));
+      const fresh = await this.rpc.issue.getIssue({ id: this.input.issueId });
+      this.data.set(keepOlderPages(this.data(), fresh));
     } catch (e) {
       this.error.set(errorMessage(e));
     }
   }
 
-  private async loadLookups(): Promise<void> {
+  private async loadEpics(): Promise<void> {
     const p = this.store.current();
     if (!p) return;
     try {
-      const all = (await this.rpc.issue.listIssues({ projectId: p.id })).issues;
-      this.epics.set(all.filter((i) => i.type === IssueType.EPIC));
-      this.candidates.set(all);
+      this.epics.set((await this.rpc.issue.listIssues({ projectId: p.id, type: IssueType.EPIC })).issues);
+    } catch {
+      /* lookups are optional; the dialog still works without them */
+    }
+  }
+
+  private candidateSeq = 0;
+
+  /** Up to 20 issues matching the typed key or title (an exact key first), or the top of the list when empty. */
+  private async loadCandidates(q: string): Promise<void> {
+    const p = this.store.current();
+    if (!p) return;
+    const seq = ++this.candidateSeq;
+    try {
+      const res = await this.rpc.issue.listIssues({ projectId: p.id, search: q, pageSize: 20 });
+      if (seq === this.candidateSeq) this.candidates.set(res.issues);
     } catch {
       /* lookups are optional; the dialog still works without them */
     }
@@ -376,13 +457,19 @@ export class IssueDialog {
   }
   protected setLabels(ids: string[]): Promise<void> { return this.update({ labelIds: ids, updateLabels: true }); }
 
+  /** Sub-tasks join the parent's sprint, except a closed one (the server rejects that): then the backlog. */
+  private subtaskSprint(): string {
+    const id = this.data()?.issue?.sprintId ?? '';
+    return this.store.sprints().find((s) => s.id === id)?.status === SprintStatus.CLOSED ? '' : id;
+  }
+
   protected addSubtask(title: string): Promise<void> {
     const p = this.store.current();
     if (!p || !title.trim()) return Promise.resolve();
     this.newSubtask = '';
     return this.run(() => this.rpc.issue.createIssue({
       projectId: p.id, title, type: IssueType.SUBTASK, parentId: this.input.issueId,
-      epicId: this.data()?.issue?.epicId ?? '', sprintId: this.data()?.issue?.sprintId ?? '',
+      epicId: this.data()?.issue?.epicId ?? '', sprintId: this.subtaskSprint(),
     }));
   }
 
@@ -396,7 +483,7 @@ export class IssueDialog {
     this.suggestions.update((l) => l.filter((x) => x !== s));
     void this.run(() => this.rpc.issue.createIssue({
       projectId: this.store.current()!.id, title: s.title, description: s.description, type: IssueType.SUBTASK,
-      parentId: this.input.issueId, epicId: this.data()?.issue?.epicId ?? '', sprintId: this.data()?.issue?.sprintId ?? '',
+      parentId: this.input.issueId, epicId: this.data()?.issue?.epicId ?? '', sprintId: this.subtaskSprint(),
     }));
   }
 
@@ -405,11 +492,44 @@ export class IssueDialog {
     this.newComment = '';
     return this.run(() => this.rpc.issue.addComment({ issueId: this.input.issueId, body }));
   }
-  protected removeComment(c: Comment): Promise<void> { return this.run(() => this.rpc.issue.deleteComment({ id: c.id })); }
+  protected removeComment(c: Comment): Promise<void> {
+    // Drop it locally first: if it sits in an older page that the reload keeps, the reload won't remove it.
+    return this.run(async () => {
+      try {
+        await this.rpc.issue.deleteComment({ id: c.id });
+      } catch (e) {
+        // Already deleted by someone else (it was still shown from an older page): just drop it.
+        if (!(e instanceof ConnectError && e.code === Code.NotFound)) throw e;
+      }
+      const d = this.data();
+      if (d) this.data.set({ ...d, comments: d.comments.filter((x) => x.id !== c.id) });
+    });
+  }
 
-  protected addLink(): Promise<void> {
-    const target = this.linkTarget();
-    if (!target) return Promise.resolve();
+  protected async addLink(): Promise<void> {
+    const typed = this.linkQuery().trim();
+    let target = this.linkTarget();
+    if (!target && typed) {
+      // Candidates load on a debounce, so an Enter right after typing can beat them: look the key up now.
+      const p = this.store.current();
+      try {
+        const res = p ? await this.rpc.issue.listIssues({ projectId: p.id, search: typed, pageSize: 1 }) : undefined;
+        const hit = res?.issues.find((i) => i.key.toLowerCase() === typed.toLowerCase());
+        if (hit?.id === this.input.issueId) {
+          this.error.set(this.i18n.t('An issue cannot link to itself'));
+          return;
+        }
+        target = hit?.id ?? '';
+      } catch (e) {
+        this.error.set(errorMessage(e));
+        return;
+      }
+      if (!target) {
+        this.error.set(this.i18n.t('No issue with key {key}', { key: typed }));
+        return;
+      }
+    }
+    if (!target) return;
     this.linkQuery.set('');
     return this.run(() => this.rpc.issue.createIssueLink({ sourceIssueId: this.input.issueId, targetIssueId: target, linkType: this.linkType }));
   }

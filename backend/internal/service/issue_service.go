@@ -2,15 +2,20 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"database/sql"
 	"errors"
 	"log"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	jirav1 "jira/backend/gen/jira/v1"
 	"jira/backend/internal/db"
@@ -47,8 +52,14 @@ func scanIssue(r scanner) (*jirav1.Issue, error) {
 	return &is, nil
 }
 
+// querier is what *db.Store and *db.Tx have in common, so reads can run inside a transaction.
+type querier interface {
+	Query(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRow(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // queryIssues runs issueSelect with the given suffix and attaches labels in one extra query.
-func queryIssues(ctx context.Context, s *db.Store, suffix string, args ...any) ([]*jirav1.Issue, error) {
+func queryIssues(ctx context.Context, s querier, suffix string, args ...any) ([]*jirav1.Issue, error) {
 	rows, err := s.Query(ctx, issueSelect+" "+suffix, args...)
 	if err != nil {
 		return nil, err
@@ -69,7 +80,7 @@ func queryIssues(ctx context.Context, s *db.Store, suffix string, args ...any) (
 	return out, attachLabels(ctx, s, out)
 }
 
-func attachLabels(ctx context.Context, s *db.Store, issues []*jirav1.Issue) error {
+func attachLabels(ctx context.Context, s querier, issues []*jirav1.Issue) error {
 	if len(issues) == 0 {
 		return nil
 	}
@@ -108,7 +119,12 @@ func attachLabels(ctx context.Context, s *db.Store, issues []*jirav1.Issue) erro
 }
 
 func (s *IssueService) getIssue(ctx context.Context, id string) (*jirav1.Issue, error) {
-	list, err := queryIssues(ctx, s.Store, `WHERE i.id = ?`, id)
+	return readIssue(ctx, s.Store, id)
+}
+
+// readIssue reads one issue through the Store or, inside a transaction, the Tx.
+func readIssue(ctx context.Context, q querier, id string) (*jirav1.Issue, error) {
+	list, err := queryIssues(ctx, q, `WHERE i.id = ?`, id)
 	if err != nil {
 		return nil, errInternal(err)
 	}
@@ -116,6 +132,65 @@ func (s *IssueService) getIssue(ctx context.Context, id string) (*jirav1.Issue, 
 		return nil, errNotFound("issue")
 	}
 	return list[0], nil
+}
+
+// lockProject takes the project row's lock. Every transaction that writes issue rows takes it first, so
+// they all share one lock order (project, then issues) and cannot deadlock on each other's rows, and the
+// per-project rules checked inside them (one-level tree, closed sprints, rank gaps) see each other's
+// committed work instead of racing past each other on Postgres. SQLite serializes writers anyway.
+func lockProject(ctx context.Context, tx *db.Tx, projectID string) error {
+	return lockRow(ctx, tx, "project", `UPDATE projects SET issue_seq = issue_seq WHERE id = ?`, projectID)
+}
+
+// lockProjectOfIssue is lockProject for the project an issue belongs to.
+func lockProjectOfIssue(ctx context.Context, tx *db.Tx, issueID string) error {
+	return lockRow(ctx, tx, "issue", `UPDATE projects SET issue_seq = issue_seq WHERE id = (SELECT project_id FROM issues WHERE id = ?)`, issueID)
+}
+
+// lockRow runs a no-op UPDATE as a row lock (Postgres) / write lock (SQLite) and reports NotFound(what)
+// when it matched nothing, so it doubles as the existence check.
+func lockRow(ctx context.Context, tx *db.Tx, what, update string, args ...any) error {
+	res, err := tx.Exec(ctx, update, args...)
+	if err != nil {
+		return errInternal(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errNotFound(what)
+	}
+	return nil
+}
+
+// lockIssue write-locks an issue (its row in Postgres, the database in SQLite) and then reads it, all in
+// tx; call lockProjectOfIssue first. Edits to one issue therefore serialize, and the old values written to issue_history, which burndown
+// replays, are the values actually replaced rather than a stale read from before a concurrent edit.
+func lockIssue(ctx context.Context, tx *db.Tx, id string) (*jirav1.Issue, error) {
+	if err := lockRow(ctx, tx, "issue", `UPDATE issues SET updated_at = updated_at WHERE id = ?`, id); err != nil {
+		return nil, err
+	}
+	return readIssue(ctx, tx, id)
+}
+
+// appendToList gives issues that are about to move into a sprint (or the backlog, for "") fresh ranks
+// after that list's last one, keeping the order of ids. Ranks are unique only within a list (rebalancing
+// renumbers each sprint from 1000), so an issue keeping its rank across lists could tie with one already
+// there; clients cannot split a tie with midpoints, and it would sort by creation time. Call it while
+// the issues are still in their old list. MoveIssue doesn't need it: the client sends the rank.
+func appendToList(ctx context.Context, tx *db.Tx, projectID, sprintID string, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	cond, args := sprintCond(sprintID)
+	var top float64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(rank), 0) FROM issues WHERE project_id = ? AND `+cond,
+		append([]any{projectID}, args...)...).Scan(&top); err != nil {
+		return err
+	}
+	for i, id := range ids {
+		if _, err := tx.Exec(ctx, `UPDATE issues SET rank = ? WHERE id = ?`, top+float64(i+1)*1000, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func recordHistory(ctx context.Context, tx *db.Tx, issueID, actorID, field, oldV, newV string) error {
@@ -152,16 +227,66 @@ func (s *IssueService) ListIssues(ctx context.Context, req *connect.Request[jira
 	if m.StatusId != "" {
 		conds, args = append(conds, "i.status_id = ?"), append(args, m.StatusId)
 	}
-	if q := strings.TrimSpace(m.Search); q != "" {
+	if m.OpenSprintsOnly {
+		conds = append(conds, `(i.type = 'EPIC' OR i.sprint_id IS NULL OR i.sprint_id IN (SELECT id FROM sprints WHERE status <> 'CLOSED'))`)
+	}
+	order := "i.rank, i.created_at, i.id" // id makes offset pages deterministic: ranks repeat across sprints
+	q := strings.TrimSpace(m.Search)
+	if q != "" {
 		like := "%" + strings.ToLower(escapeLike(q)) + "%"
 		conds = append(conds, `(LOWER(i.title) LIKE ? ESCAPE '\' OR LOWER(i.key) LIKE ? ESCAPE '\')`)
 		args = append(args, like, like)
 	}
-	list, err := queryIssues(ctx, s.Store, "WHERE "+strings.Join(conds, " AND ")+" ORDER BY i.rank, i.created_at", args...)
+	// page_size 0 keeps the old "everything" behaviour; otherwise offset paging (issues move while a
+	// client pages, so a keyset on rank would be no more stable).
+	size := 0
+	if m.PageSize != 0 {
+		var err error
+		if size, err = pageSize(m.PageSize, maxIssuePageSize); err != nil {
+			return nil, err
+		}
+	}
+	// The token carries a fingerprint of the filters, so a token from one query can't page through another.
+	fp := listFingerprint(m)
+	offset := 0
+	if f, err := decodeToken(m.PageToken, "issues", 2); err != nil {
+		return nil, err
+	} else if f != nil {
+		if offset, err = strconv.Atoi(f[0]); err != nil || offset < 0 || size == 0 || f[1] != fp {
+			return nil, errInvalid("invalid page_token (it belongs to a different query)")
+		}
+	}
+	suffix := "WHERE " + strings.Join(conds, " AND ")
+	if q != "" && size > 0 {
+		// Typing DEMO-1 must still find DEMO-1 when DEMO-10..19 would fill the page.
+		suffix += " ORDER BY CASE WHEN LOWER(i.key) = ? THEN 0 ELSE 1 END, " + order
+		args = append(args, strings.ToLower(q))
+	} else {
+		suffix += " ORDER BY " + order
+	}
+	if size > 0 {
+		suffix += " LIMIT ? OFFSET ?"
+		args = append(args, size+1, offset) // one extra row tells whether another page exists
+	}
+	list, err := queryIssues(ctx, s.Store, suffix, args...)
 	if err != nil {
 		return nil, errInternal(err)
 	}
-	return connect.NewResponse(&jirav1.ListIssuesResponse{Issues: list}), nil
+	out := &jirav1.ListIssuesResponse{Issues: list}
+	if size > 0 && len(list) > size {
+		out.Issues = list[:size]
+		out.NextPageToken = encodeToken("issues", strconv.Itoa(offset+size), fp)
+	}
+	return connect.NewResponse(out), nil
+}
+
+// listFingerprint hashes a ListIssues request's filters (everything but the paging fields).
+func listFingerprint(m *jirav1.ListIssuesRequest) string {
+	c := proto.Clone(m).(*jirav1.ListIssuesRequest)
+	c.PageSize, c.PageToken = 0, ""
+	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(c)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
 }
 
 func escapeLike(s string) string {
@@ -180,45 +305,135 @@ func (s *IssueService) GetIssue(ctx context.Context, req *connect.Request[jirav1
 		return nil, errInternal(err)
 	}
 
-	crows, err := s.Store.Query(ctx, `SELECT c.id, c.issue_id, c.author_id, u.name, u.avatar_url, c.body, c.created_at
-		FROM comments c JOIN users u ON u.id = c.author_id WHERE c.issue_id = ? ORDER BY c.created_at`, is.Id)
-	if err != nil {
-		return nil, errInternal(err)
+	if out.Comments, out.CommentsPageToken, err = s.listComments(ctx, is.Id, defaultPageSize, nil); err != nil {
+		return nil, err
 	}
-	for crows.Next() {
-		var c jirav1.Comment
-		if err := crows.Scan(&c.Id, &c.IssueId, &c.AuthorId, &c.AuthorName, &c.AuthorAvatarUrl, &c.Body, &c.CreatedAt); err != nil {
-			crows.Close()
-			return nil, errInternal(err)
-		}
-		out.Comments = append(out.Comments, &c)
-	}
-	crows.Close()
 
 	if out.Links, err = s.listLinks(ctx, is.Id); err != nil {
 		return nil, err
 	}
 
-	hrows, err := s.Store.Query(ctx, `SELECT h.id, h.issue_id, COALESCE(h.actor_id, ''), COALESCE(u.name, ''), h.field, h.old_value, h.new_value, h.created_at
-		FROM issue_history h LEFT JOIN users u ON u.id = h.actor_id WHERE h.issue_id = ? ORDER BY h.created_at DESC`, is.Id)
+	if out.History, out.HistoryPageToken, err = s.listHistory(ctx, is.Id, defaultPageSize, nil); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(out), nil
+}
+
+// requireIssue is a cheap NotFound check for RPCs that don't need the issue itself.
+func (s *IssueService) requireIssue(ctx context.Context, id string) error {
+	var n int
+	if err := s.Store.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE id = ?`, id).Scan(&n); err != nil {
+		return errInternal(err)
+	}
+	if n == 0 {
+		return errNotFound("issue")
+	}
+	return nil
+}
+
+// keysetPage runs query (which must end in a WHERE clause on table alias a) newest first by
+// (a.created_at, a.id), starting strictly before cursor (nil = from the newest), and returns up to size
+// rows plus the token for the next, older page.
+func keysetPage[T any](ctx context.Context, s querier, query, a, kind string, args []any, size int, cursor []string,
+	scan func(scanner) (T, error), key func(T) (createdAt, id string)) ([]T, string, error) {
+	if cursor != nil {
+		query += ` AND (` + a + `.created_at < ? OR (` + a + `.created_at = ? AND ` + a + `.id < ?))`
+		args = append(args, cursor[0], cursor[0], cursor[1])
+	}
+	query += ` ORDER BY ` + a + `.created_at DESC, ` + a + `.id DESC LIMIT ?`
+	args = append(args, size+1) // one extra row tells whether an older page exists
+	rows, err := s.Query(ctx, query, args...)
 	if err != nil {
-		return nil, errInternal(err)
+		return nil, "", errInternal(err)
 	}
-	defer hrows.Close()
-	for hrows.Next() {
-		var h jirav1.IssueHistory
-		if err := hrows.Scan(&h.Id, &h.IssueId, &h.ActorId, &h.ActorName, &h.Field, &h.OldValue, &h.NewValue, &h.CreatedAt); err != nil {
-			return nil, errInternal(err)
+	defer rows.Close()
+	var list []T
+	for rows.Next() {
+		v, err := scan(rows)
+		if err != nil {
+			return nil, "", errInternal(err)
 		}
-		out.History = append(out.History, &h)
+		list = append(list, v)
 	}
-	return connect.NewResponse(out), hrows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", errInternal(err)
+	}
+	next := ""
+	if len(list) > size {
+		list = list[:size]
+		at, id := key(list[size-1])
+		next = encodeToken(kind, at, id)
+	}
+	return list, next, nil
+}
+
+// listComments returns up to size comments of an issue older than the cursor, oldest first, plus a token
+// for the next older page.
+func (s *IssueService) listComments(ctx context.Context, issueID string, size int, cursor []string) ([]*jirav1.Comment, string, error) {
+	list, next, err := keysetPage(ctx, s.Store, `SELECT c.id, c.issue_id, c.author_id, u.name, u.avatar_url, c.body, c.created_at
+		FROM comments c JOIN users u ON u.id = c.author_id WHERE c.issue_id = ?`, "c", "comments", []any{issueID}, size, cursor,
+		func(r scanner) (*jirav1.Comment, error) {
+			var c jirav1.Comment
+			return &c, r.Scan(&c.Id, &c.IssueId, &c.AuthorId, &c.AuthorName, &c.AuthorAvatarUrl, &c.Body, &c.CreatedAt)
+		},
+		func(c *jirav1.Comment) (string, string) { return c.CreatedAt, c.Id })
+	slices.Reverse(list) // fetched newest first, shown oldest first
+	return list, next, err
+}
+
+// listHistory returns up to size history rows of an issue older than the cursor, newest first.
+func (s *IssueService) listHistory(ctx context.Context, issueID string, size int, cursor []string) ([]*jirav1.IssueHistory, string, error) {
+	return keysetPage(ctx, s.Store, `SELECT h.id, h.issue_id, COALESCE(h.actor_id, ''), COALESCE(u.name, ''), h.field, h.old_value, h.new_value, h.created_at
+		FROM issue_history h LEFT JOIN users u ON u.id = h.actor_id WHERE h.issue_id = ?`, "h", "history", []any{issueID}, size, cursor,
+		func(r scanner) (*jirav1.IssueHistory, error) {
+			var h jirav1.IssueHistory
+			return &h, r.Scan(&h.Id, &h.IssueId, &h.ActorId, &h.ActorName, &h.Field, &h.OldValue, &h.NewValue, &h.CreatedAt)
+		},
+		func(h *jirav1.IssueHistory) (string, string) { return h.CreatedAt, h.Id })
+}
+
+func (s *IssueService) ListComments(ctx context.Context, req *connect.Request[jirav1.ListCommentsRequest]) (*connect.Response[jirav1.ListCommentsResponse], error) {
+	size, err := pageSize(req.Msg.PageSize, maxPageSize)
+	if err != nil {
+		return nil, err
+	}
+	cursor, err := decodeToken(req.Msg.PageToken, "comments", 2)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireIssue(ctx, req.Msg.IssueId); err != nil {
+		return nil, err
+	}
+	list, next, err := s.listComments(ctx, req.Msg.IssueId, size, cursor)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&jirav1.ListCommentsResponse{Comments: list, NextPageToken: next}), nil
+}
+
+func (s *IssueService) ListIssueHistory(ctx context.Context, req *connect.Request[jirav1.ListIssueHistoryRequest]) (*connect.Response[jirav1.ListIssueHistoryResponse], error) {
+	size, err := pageSize(req.Msg.PageSize, maxPageSize)
+	if err != nil {
+		return nil, err
+	}
+	cursor, err := decodeToken(req.Msg.PageToken, "history", 2)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireIssue(ctx, req.Msg.IssueId); err != nil {
+		return nil, err
+	}
+	list, next, err := s.listHistory(ctx, req.Msg.IssueId, size, cursor)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&jirav1.ListIssueHistoryResponse{History: list, NextPageToken: next}), nil
 }
 
 // ---- Create -----------------------------------------------------------------------
 
 // validateRefs checks that referenced status/sprint/epic/parent belong to the project.
-func validateRefs(ctx context.Context, s *db.Store, projectID, statusID, sprintID, epicID, parentID, assigneeID string) error {
+func validateRefs(ctx context.Context, s querier, projectID, statusID, sprintID, epicID, parentID, assigneeID string) error {
 	check := func(table, id, label string) error {
 		if id == "" {
 			return nil
@@ -262,6 +477,87 @@ func validateRefs(ctx context.Context, s *db.Store, projectID, statusID, sprintI
 	return check("issues", parentID, "parent issue")
 }
 
+// checkHierarchy enforces a one-level tree on an issue's final type/parent/epic: only sub-tasks have a
+// parent, that parent is a Story/Task/Bug, and an Epic belongs to no epic. With a single level, parent
+// cycles cannot form. id is empty for a new issue (it has no children yet). An update checks only the
+// rules its changes touch (checkTree / checkEpic), so rows written before these rules existed can still
+// be edited in other ways.
+func checkHierarchy(ctx context.Context, s querier, id, typ, parentID, epicID string) error {
+	if err := checkTree(ctx, s, id, typ, parentID); err != nil {
+		return err
+	}
+	return checkEpic(ctx, s, id, typ, epicID, true)
+}
+
+// checkTree covers type and parent: run it when either changes.
+func checkTree(ctx context.Context, s querier, id, typ, parentID string) error {
+	if typ == "SUBTASK" && parentID == "" {
+		return errInvalid("a subtask requires parent_id")
+	}
+	if typ != "SUBTASK" && parentID != "" {
+		return errInvalid("only a subtask can have a parent")
+	}
+	if parentID != "" {
+		var pt string
+		if err := s.QueryRow(ctx, `SELECT type FROM issues WHERE id = ?`, parentID).Scan(&pt); err != nil {
+			if isNoRows(err) {
+				return errInvalid("parent issue does not exist")
+			}
+			return errInternal(err)
+		}
+		if pt == "SUBTASK" || pt == "EPIC" {
+			return errInvalid("a subtask's parent must be a story, task or bug")
+		}
+	}
+	if id != "" && (typ == "SUBTASK" || typ == "EPIC") {
+		var n int
+		if err := s.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE parent_id = ?`, id).Scan(&n); err != nil {
+			return errInternal(err)
+		}
+		if n > 0 {
+			return errInvalid("an issue with subtasks cannot become an epic or a subtask")
+		}
+	}
+	return nil
+}
+
+// checkEpic covers type and epic: run it when either changes. typeChanged says whether the type is
+// changing, since only then can issues pointing at this one as their epic be orphaned.
+func checkEpic(ctx context.Context, s querier, id, typ, epicID string, typeChanged bool) error {
+	if typ == "EPIC" && epicID != "" {
+		return errInvalid("an epic cannot belong to another epic")
+	}
+	if id != "" && typeChanged && typ != "EPIC" {
+		var n int
+		if err := s.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE epic_id = ?`, id).Scan(&n); err != nil {
+			return errInternal(err)
+		}
+		if n > 0 {
+			return errInvalid("move this epic's issues out of it before changing its type")
+		}
+	}
+	return nil
+}
+
+// checkSprintOpen rejects putting an issue into a closed sprint: its velocity is final and the backlog
+// no longer shows it, so the issue would silently disappear.
+func checkSprintOpen(ctx context.Context, s querier, sprintID string) error {
+	if sprintID == "" {
+		return nil
+	}
+	var status string
+	if err := s.QueryRow(ctx, `SELECT status FROM sprints WHERE id = ?`, sprintID).Scan(&status); err != nil {
+		if isNoRows(err) {
+			return errInvalid("sprint does not exist")
+		}
+		return errInternal(err)
+	}
+	if status == "CLOSED" {
+		return errInvalid("cannot add an issue to a closed sprint")
+	}
+	return nil
+}
+
 func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jirav1.CreateIssueRequest]) (*connect.Response[jirav1.CreateIssueResponse], error) {
 	user, err := mustUser(ctx)
 	if err != nil {
@@ -276,9 +572,6 @@ func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jir
 		return nil, errInvalid("story_points must be >= 0")
 	}
 	typ := issueTypeToDB(m.Type)
-	if typ == "SUBTASK" && m.ParentId == "" {
-		return nil, errInvalid("a subtask requires parent_id")
-	}
 	if err := s.requireProject(ctx, m.ProjectId); err != nil {
 		return nil, err
 	}
@@ -288,9 +581,6 @@ func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jir
 			return nil, errInternal(err)
 		}
 	}
-	if err := validateRefs(ctx, s.Store, m.ProjectId, statusID, m.SprintId, m.EpicId, m.ParentId, m.AssigneeId); err != nil {
-		return nil, err
-	}
 	prio := priorityToDB(m.Priority)
 
 	tx, err := s.Store.BeginTx(ctx)
@@ -299,9 +589,19 @@ func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jir
 	}
 	defer tx.Rollback()
 
-	// UPDATE first so concurrent creators serialize on the project row before reading the sequence.
+	// Bumping the sequence is this transaction's project lock (see lockProject): it comes first, so the
+	// checks below see a settled parent, epic and sprint.
 	if _, err := tx.Exec(ctx, `UPDATE projects SET issue_seq = issue_seq + 1 WHERE id = ?`, m.ProjectId); err != nil {
 		return nil, errInternal(err)
+	}
+	if err := validateRefs(ctx, tx, m.ProjectId, statusID, m.SprintId, m.EpicId, m.ParentId, m.AssigneeId); err != nil {
+		return nil, err
+	}
+	if err := checkHierarchy(ctx, tx, "", typ, m.ParentId, m.EpicId); err != nil {
+		return nil, err
+	}
+	if err := checkSprintOpen(ctx, tx, m.SprintId); err != nil {
+		return nil, err
 	}
 	var key string
 	var seq int
@@ -388,9 +688,30 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 		return nil, err
 	}
 	m := req.Msg
-	cur, err := s.getIssue(ctx, m.Id)
+	tx, err := s.Store.BeginTx(ctx)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer tx.Rollback()
+	if err := lockProjectOfIssue(ctx, tx, m.Id); err != nil {
+		return nil, err
+	}
+	cur, err := lockIssue(ctx, tx, m.Id)
 	if err != nil {
 		return nil, err
+	}
+
+	// A type change detaches what the new type cannot hold, unless the request sets it explicitly: any
+	// type but Sub-task drops the parent (which also repairs older rows, e.g. a Task left with a parent),
+	// and becoming an Epic drops the epic.
+	if m.Type != nil && *m.Type != cur.Type {
+		empty := ""
+		if *m.Type != jirav1.IssueType_ISSUE_TYPE_SUBTASK && m.ParentId == nil && cur.ParentId != "" {
+			m.ParentId = &empty
+		}
+		if *m.Type == jirav1.IssueType_ISSUE_TYPE_EPIC && m.EpicId == nil && cur.EpicId != "" {
+			m.EpicId = &empty
+		}
 	}
 
 	var changes []change
@@ -440,7 +761,7 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 		}
 		return *p
 	}
-	if err := validateRefs(ctx, s.Store, cur.ProjectId, pick(m.StatusId), pick(m.SprintId), pick(m.EpicId), pick(m.ParentId), pick(m.AssigneeId)); err != nil {
+	if err := validateRefs(ctx, tx, cur.ProjectId, pick(m.StatusId), pick(m.SprintId), pick(m.EpicId), pick(m.ParentId), pick(m.AssigneeId)); err != nil {
 		return nil, err
 	}
 	if m.StatusId != nil && *m.StatusId == "" {
@@ -449,12 +770,39 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 	if m.ParentId != nil && *m.ParentId == m.Id || m.EpicId != nil && *m.EpicId == m.Id {
 		return nil, errInvalid("an issue cannot reference itself")
 	}
-
-	tx, err := s.Store.BeginTx(ctx)
-	if err != nil {
-		return nil, errInternal(err)
+	changed := map[string]bool{}
+	for _, c := range changes {
+		changed[c.field] = true
 	}
-	defer tx.Rollback()
+	typ, parent, epic := issueTypeToDB(cur.Type), cur.ParentId, cur.EpicId
+	if m.Type != nil {
+		typ = issueTypeToDB(*m.Type)
+	}
+	if m.ParentId != nil {
+		parent = *m.ParentId
+	}
+	if m.EpicId != nil {
+		epic = *m.EpicId
+	}
+	// Only the rules a change touches, so an older row that breaks an unrelated rule stays editable.
+	if changed["type"] || changed["parent_id"] {
+		if err := checkTree(ctx, tx, m.Id, typ, parent); err != nil {
+			return nil, err
+		}
+	}
+	if changed["type"] || changed["epic_id"] {
+		if err := checkEpic(ctx, tx, m.Id, typ, epic, changed["type"]); err != nil {
+			return nil, err
+		}
+	}
+	if changed["sprint_id"] {
+		if err := checkSprintOpen(ctx, tx, *m.SprintId); err != nil {
+			return nil, err
+		}
+		if err := appendToList(ctx, tx, cur.ProjectId, *m.SprintId, []string{m.Id}); err != nil {
+			return nil, errInternal(err)
+		}
+	}
 
 	if len(changes) > 0 {
 		sets := make([]string, 0, len(changes)+1)
@@ -515,6 +863,9 @@ func (s *IssueService) DeleteIssue(ctx context.Context, req *connect.Request[jir
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
+	if err := lockProjectOfIssue(ctx, tx, req.Msg.Id); err != nil {
+		return nil, err
+	}
 	// parent_id cascades, so sub-tasks vanish with the issue. Collect them in the same transaction as the
 	// delete so none can slip in between, and de-index them too.
 	gone, err := withDescendants(ctx, tx, s.Search != nil, req.Msg.Id)
@@ -537,6 +888,32 @@ func (s *IssueService) DeleteIssue(ctx context.Context, req *connect.Request[jir
 	return connect.NewResponse(&jirav1.DeleteIssueResponse{}), nil
 }
 
+// minRankGap is how close two ranks in one list may get before the list is renumbered. Clients drop an
+// issue at the midpoint of its neighbours, so each drop in the same spot halves the gap; float64 would run
+// out after ~50 halvings, and this leaves a wide margin.
+const minRankGap = 1e-6
+
+// sprintCond matches the issues of one sprint, or of the backlog for "".
+func sprintCond(sprintID string) (string, []any) {
+	if sprintID == "" {
+		return "sprint_id IS NULL", nil
+	}
+	return "sprint_id = ?", []any{sprintID}
+}
+
+// rebalanceRanks renumbers the issues of one sprint (or the backlog) to 1000, 2000, ... in their current
+// order, in a single statement. Every list a client ranks in (a backlog list, a board column) lies within
+// one sprint, so renumbering the sprint keeps every such list's order. Ranks of different sprints may
+// then coincide, which is harmless: they are never compared.
+func rebalanceRanks(ctx context.Context, tx *db.Tx, projectID, sprintID string) error {
+	cond, args := sprintCond(sprintID)
+	// UPDATE ... FROM needs SQLite 3.33+; both drivers are well past that.
+	_, err := tx.Exec(ctx, `UPDATE issues SET rank = r.n * 1000.0
+		FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY rank, created_at, id) AS n FROM issues WHERE project_id = ? AND `+cond+`) r
+		WHERE issues.id = r.id`, append([]any{projectID}, args...)...)
+	return err
+}
+
 // MoveIssue updates status, sprint and rank in one call (board / backlog drag & drop).
 func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav1.MoveIssueRequest]) (*connect.Response[jirav1.MoveIssueResponse], error) {
 	user, err := mustUser(ctx)
@@ -544,7 +921,16 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 		return nil, err
 	}
 	m := req.Msg
-	cur, err := s.getIssue(ctx, m.Id)
+	tx, err := s.Store.BeginTx(ctx)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer tx.Rollback()
+	// A move may rebalance, which writes every issue of a list; the project lock comes first (lockProject).
+	if err := lockProjectOfIssue(ctx, tx, m.Id); err != nil {
+		return nil, err
+	}
+	cur, err := lockIssue(ctx, tx, m.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -552,8 +938,13 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 	if m.UpdateSprint {
 		newSprint = m.SprintId
 	}
-	if err := validateRefs(ctx, s.Store, cur.ProjectId, m.StatusId, newSprint, "", "", ""); err != nil {
+	if err := validateRefs(ctx, tx, cur.ProjectId, m.StatusId, newSprint, "", "", ""); err != nil {
 		return nil, err
+	}
+	if newSprint != cur.SprintId {
+		if err := checkSprintOpen(ctx, tx, newSprint); err != nil {
+			return nil, err
+		}
 	}
 	newStatus := cur.StatusId
 	if m.StatusId != "" {
@@ -564,11 +955,6 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 		newRank = m.Rank
 	}
 
-	tx, err := s.Store.BeginTx(ctx)
-	if err != nil {
-		return nil, errInternal(err)
-	}
-	defer tx.Rollback()
 	if _, err := tx.Exec(ctx, `UPDATE issues SET status_id = ?, sprint_id = ?, rank = ?, updated_at = ? WHERE id = ?`,
 		newStatus, nullStr(newSprint), newRank, now(), m.Id); err != nil {
 		return nil, errInternal(err)
@@ -583,6 +969,36 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 			return nil, errInternal(err)
 		}
 	}
+	// Only the caller learns about a rebalance (via `rebalanced`). Other open screens keep the old scale
+	// until they reload; there is no push channel yet to tell them.
+	rebalanced := false
+	if newRank != cur.Rank {
+		// Only neighbours in the list the client ranked in count: the backlog (update_sprint) ranks within a
+		// sprint across statuses, the board within one status column of a sprint. Ranks of other lists may
+		// sit arbitrarily close without harm.
+		cond, args := sprintCond(newSprint)
+		q := `SELECT COUNT(*) FROM issues WHERE project_id = ? AND id <> ? AND type <> 'EPIC' AND ` + cond
+		args = append([]any{cur.ProjectId, m.Id}, args...)
+		if !m.UpdateSprint {
+			q += ` AND status_id = ?`
+			args = append(args, newStatus)
+		}
+		// The window grows with the rank: at large magnitudes float64 steps exceed minRankGap, and a fixed
+		// window would be empty and miss even exact ties.
+		gap := max(minRankGap, math.Abs(newRank)*1e-9)
+		q += ` AND rank >= ? AND rank <= ?`
+		args = append(args, newRank-gap, newRank+gap)
+		var crowded int
+		if err := tx.QueryRow(ctx, q, args...).Scan(&crowded); err != nil {
+			return nil, errInternal(err)
+		}
+		if crowded > 0 || newRank < minRankGap {
+			if err := rebalanceRanks(ctx, tx, cur.ProjectId, newSprint); err != nil {
+				return nil, errInternal(err)
+			}
+			rebalanced = true
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, errInternal(err)
 	}
@@ -590,7 +1006,7 @@ func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav
 	if err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&jirav1.MoveIssueResponse{Issue: is}), nil
+	return connect.NewResponse(&jirav1.MoveIssueResponse{Issue: is, Rebalanced: rebalanced}), nil
 }
 
 // ---- Comments ---------------------------------------------------------------------
@@ -608,7 +1024,7 @@ func (s *IssueService) AddComment(ctx context.Context, req *connect.Request[jira
 		return nil, err
 	}
 	c := &jirav1.Comment{Id: uuid.NewString(), IssueId: req.Msg.IssueId, AuthorId: user.Id, AuthorName: user.Name,
-		AuthorAvatarUrl: user.AvatarUrl, Body: body, CreatedAt: now()}
+		AuthorAvatarUrl: user.AvatarUrl, Body: body, CreatedAt: historyNow()} // sub-second, so a page boundary never splits one second's comments arbitrarily
 	if _, err := s.Store.Exec(ctx, `INSERT INTO comments (id, issue_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)`,
 		c.Id, c.IssueId, c.AuthorId, c.Body, c.CreatedAt); err != nil {
 		return nil, errInternal(err)
@@ -803,6 +1219,8 @@ func withDescendants(ctx context.Context, tx *db.Tx, index bool, id string) ([]s
 	if !index {
 		return out, nil
 	}
+	// checkHierarchy keeps new data acyclic, but rows written before it may still loop.
+	seen := map[string]bool{id: true}
 	for next := 0; next < len(out); next++ {
 		rows, err := tx.Query(ctx, `SELECT id FROM issues WHERE parent_id = ?`, out[next])
 		if err != nil {
@@ -814,7 +1232,10 @@ func withDescendants(ctx context.Context, tx *db.Tx, index bool, id string) ([]s
 				rows.Close()
 				return nil, err
 			}
-			out = append(out, c)
+			if !seen[c] {
+				seen[c] = true
+				out = append(out, c)
+			}
 		}
 		err = rows.Err()
 		rows.Close() // release the connection before the next statement

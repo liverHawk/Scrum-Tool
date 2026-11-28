@@ -123,6 +123,46 @@ func (s *Search) remove(ctx context.Context, id string) error {
 	return err
 }
 
+// indexedDoc is one document as listed from the data store.
+type indexedDoc struct{ ID, ProjectID string }
+
+// listDocs returns every document in the data store, following pagination.
+func (s *Search) listDocs(ctx context.Context) ([]indexedDoc, error) {
+	var docs []indexedDoc
+	token := ""
+	for {
+		path := "/branches/default_branch/documents?pageSize=1000"
+		if token != "" {
+			path += "&pageToken=" + url.QueryEscape(token)
+		}
+		out, err := s.do(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+		var res struct {
+			Documents []struct {
+				ID         string `json:"id"`
+				StructData struct {
+					ProjectID string `json:"project_id"`
+				} `json:"structData"`
+			} `json:"documents"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		if err := json.Unmarshal(out, &res); err != nil {
+			return nil, err
+		}
+		for _, d := range res.Documents {
+			if d.ID != "" {
+				docs = append(docs, indexedDoc{d.ID, d.StructData.ProjectID})
+			}
+		}
+		if res.NextPageToken == "" || res.NextPageToken == token {
+			return docs, nil
+		}
+		token = res.NextPageToken
+	}
+}
+
 // query returns matching issue IDs, best first.
 func (s *Search) query(ctx context.Context, q, projectID string) ([]string, error) {
 	body := map[string]any{"query": q, "pageSize": searchPageSize}
@@ -275,24 +315,51 @@ func (d *Deps) loadIssueDoc(ctx context.Context, id string) (*issueDoc, error) {
 }
 
 // ReindexAll queues every issue for the sync worker; run once in the background at startup so existing
-// data is searchable. Going through the worker keeps updates ordered with live edits, so a stale snapshot
-// can never overwrite a newer upsert or resurrect a deleted issue.
+// data is searchable. It also queues documents whose issue is gone (a delete whose de-index never landed),
+// which the worker then removes; left alone they would pile up and take slots in the top-10 results.
+// Only documents of projects in this database count as orphans: another deployment (say local dev)
+// pointed at the same data store must not wipe the documents of a database it cannot see. The cost is
+// that documents of a project whose delete never reached the index stay until removed by hand.
+// Going through the worker keeps updates ordered with live edits, so a stale snapshot can never overwrite
+// a newer upsert or resurrect a deleted issue.
 func (d *Deps) ReindexAll(ctx context.Context) {
-	rows, err := d.Store.Query(ctx, `SELECT id FROM issues`)
+	// A partial id list would make live issues look orphaned below, so any read error stops the run.
+	ids, err := collectIDs(ctx, d.Store, `SELECT id FROM issues`)
 	if err != nil {
 		log.Printf("search reindex: %v", err)
 		return
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
+	inDB := map[string]bool{}
+	for _, id := range ids {
+		inDB[id] = true
 	}
-	rows.Close()
 	for _, id := range ids {
 		d.SyncIssue(id)
 	}
 	log.Printf("search reindex: queued %d issues", len(ids))
+
+	pids, err := collectIDs(ctx, d.Store, `SELECT id FROM projects`)
+	if err != nil {
+		log.Printf("search reindex: %v", err)
+		return
+	}
+	projects := map[string]bool{}
+	for _, id := range pids {
+		projects[id] = true
+	}
+	docs, err := d.Search.listDocs(ctx)
+	if err != nil {
+		log.Printf("search reindex: listing documents: %v", err)
+		return
+	}
+	orphans := 0
+	for _, doc := range docs {
+		if !inDB[doc.ID] && projects[doc.ProjectID] {
+			d.SyncIssue(doc.ID) // the worker re-reads the DB, finds no issue, and deletes the document
+			orphans++
+		}
+	}
+	if orphans > 0 {
+		log.Printf("search reindex: removing %d orphaned documents", orphans)
+	}
 }

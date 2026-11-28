@@ -27,6 +27,7 @@ type fakeIndex struct {
 	upserts map[string]bool
 	deletes map[string]bool
 	filters []string
+	docs    [][2]string // {id, project_id} listed by GET .../documents
 }
 
 func (f *fakeIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +44,12 @@ func (f *fakeIndex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			res = append(res, map[string]any{"id": id, "document": map[string]any{"id": id}})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"results": res})
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/documents"):
+		var docs []map[string]any
+		for _, d := range f.docs {
+			docs = append(docs, map[string]any{"id": d[0], "structData": map[string]any{"project_id": d[1]}})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"documents": docs})
 	case r.Method == http.MethodPatch:
 		f.upserts[r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]] = true
 		_, _ = w.Write([]byte("{}"))
@@ -205,4 +212,38 @@ func TestDeleteIssueDeindexesSubtasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.wait(t, func() bool { return fake.deletes[parent.Msg.Issue.Id] && fake.deletes[child.Msg.Issue.Id] })
+}
+
+// Documents whose issue no longer exists are removed at reindex instead of lingering forever, but only
+// for projects this database holds: another deployment sharing the data store keeps its documents.
+func TestReindexRemovesOrphanedDocuments(t *testing.T) {
+	ctx := context.Background()
+	store, err := db.Open("file::memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if err := db.SeedIfEmpty(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	var live, pid string
+	if err := store.QueryRow(ctx, `SELECT id, project_id FROM issues LIMIT 1`).Scan(&live, &pid); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeIndex{upserts: map[string]bool{}, deletes: map[string]bool{},
+		docs: [][2]string{{live, pid}, {"gone-issue", pid}, {"other-db-issue", "other-db-project"}}}
+	idx := httptest.NewServer(fake)
+	t.Cleanup(idx.Close)
+	deps := &service.Deps{Store: store, Search: service.NewSearchWithClient(idx.URL, idx.Client())}
+
+	deps.ReindexAll(ctx)
+	fake.wait(t, func() bool { return fake.deletes["gone-issue"] && fake.upserts[live] })
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if fake.deletes[live] {
+		t.Fatal("a live issue's document was deleted")
+	}
+	if fake.deletes["other-db-issue"] || fake.upserts["other-db-issue"] {
+		t.Fatal("a document of a project outside this database was touched")
+	}
 }

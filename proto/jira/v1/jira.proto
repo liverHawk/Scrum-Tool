@@ -173,6 +173,8 @@ message RetroItem {
   string author_name = 6;
   int32 votes = 7;
   string created_at = 8;
+  // Whether the caller has voted for this item; each user votes at most once per item.
+  bool voted_by_me = 9;
 }
 
 // ============================================================================
@@ -349,6 +351,8 @@ service IssueService {
   rpc DeleteComment(DeleteCommentRequest) returns (DeleteCommentResponse);
   rpc CreateIssueLink(CreateIssueLinkRequest) returns (CreateIssueLinkResponse);
   rpc DeleteIssueLink(DeleteIssueLinkRequest) returns (DeleteIssueLinkResponse);
+  rpc ListComments(ListCommentsRequest) returns (ListCommentsResponse);
+  rpc ListIssueHistory(ListIssueHistoryRequest) returns (ListIssueHistoryResponse);
 }
 
 message ListIssuesRequest {
@@ -360,9 +364,19 @@ message ListIssuesRequest {
   string status_id = 6;
   string search = 7;
   bool backlog_only = 8;
+  // Skip issues of closed sprints (epics are always kept). Closed sprints grow forever and their issues
+  // are done, so screens that plan ahead leave them out.
+  bool open_sprints_only = 9;
+  // Max issues per page; 0 = everything in one response (the board and backlog need whole lists for
+  // their rank math). With search, an exact key match comes first.
+  int32 page_size = 10;
+  // next_page_token from the previous page; empty for the first page.
+  string page_token = 11;
 }
 message ListIssuesResponse {
   repeated Issue issues = 1;
+  // Non-empty when more issues follow; pass it back as page_token.
+  string next_page_token = 2;
 }
 
 message GetIssueRequest {
@@ -371,9 +385,34 @@ message GetIssueRequest {
 message GetIssueResponse {
   Issue issue = 1;
   repeated Issue subtasks = 2;
+  // The latest comments, oldest first. comments_page_token is set when older ones exist (ListComments).
   repeated Comment comments = 3;
   repeated IssueLink links = 4;
+  // The latest history rows, newest first. history_page_token is set when older ones exist (ListIssueHistory).
   repeated IssueHistory history = 5;
+  string comments_page_token = 6;
+  string history_page_token = 7;
+}
+
+// Pages walk backwards in time from a GetIssue response or a previous page.
+message ListCommentsRequest {
+  string issue_id = 1;
+  int32 page_size = 2; // 0 = default (50); at most 200
+  string page_token = 3;
+}
+message ListCommentsResponse {
+  repeated Comment comments = 1; // oldest first within the page
+  string next_page_token = 2;    // set when still older comments exist
+}
+
+message ListIssueHistoryRequest {
+  string issue_id = 1;
+  int32 page_size = 2; // 0 = default (50); at most 200
+  string page_token = 3;
+}
+message ListIssueHistoryResponse {
+  repeated IssueHistory history = 1; // newest first
+  string next_page_token = 2;        // set when still older rows exist
 }
 
 message CreateIssueRequest {
@@ -431,6 +470,10 @@ message MoveIssueRequest {
 }
 message MoveIssueResponse {
   Issue issue = 1;
+  // True when ranks in the target list ran out of precision and that sprint (or the backlog) was
+  // renumbered; the client's cached ranks for it are stale, so it must reload. Ranks are only comparable
+  // within one sprint and may repeat across sprints.
+  bool rebalanced = 2;
 }
 
 message AddCommentRequest {
