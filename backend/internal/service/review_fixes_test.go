@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -23,6 +24,10 @@ func TestRegisterNormalisesEmail(t *testing.T) {
 	_, err := auth.Register(e.ctx, connect.NewRequest(&jirav1.RegisterRequest{Email: "Other <bob@x.com>", Password: "password123"}))
 	if connect.CodeOf(err) != connect.CodeAlreadyExists {
 		t.Fatalf("duplicate via display name: want AlreadyExists, got %v", err)
+	}
+	_, err = auth.Register(e.ctx, connect.NewRequest(&jirav1.RegisterRequest{Email: "long@x.com", Password: strings.Repeat("a", 73)}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("73-byte password: want InvalidArgument, got %v", err)
 	}
 }
 

@@ -42,6 +42,9 @@ func (s *AuthService) Register(ctx context.Context, req *connect.Request[jirav1.
 	if len(req.Msg.Password) < 8 {
 		return nil, errInvalid("password must be at least 8 characters")
 	}
+	if len(req.Msg.Password) > 72 { // bcrypt's hard limit; anything longer would fail as an opaque Internal error
+		return nil, errInvalid("password must be at most 72 bytes")
+	}
 	if name == "" {
 		name = strings.SplitN(email, "@", 2)[0]
 	}
