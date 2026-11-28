@@ -1,0 +1,77 @@
+:host { display: flex; flex-direction: column; max-height: 92vh; font: 400 14px/20px Roboto, sans-serif; }
+mat-icon { font-size: 20px; width: 20px; height: 20px; flex: none; }
+button { font-family: inherit; color: inherit; cursor: pointer; }
+.hd { display: flex; align-items: center; gap: 12px; height: 64px; flex: none; padding: 0 24px 0 24px; box-sizing: border-box;
+  background: var(--mat-sys-surface-container-low); border-bottom: 1px solid var(--mat-sys-outline-variant); font: 500 14px/20px Roboto, sans-serif; letter-spacing: .1px; }
+.hd mat-icon.t { font-size: 18px; width: 18px; height: 18px; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 260px; min-height: 0; flex: 1; }
+@media (max-width: 720px) { .cols { grid-template-columns: 1fr; overflow: auto; } }
+.main { padding: 24px; overflow: auto; min-width: 0; }
+.side { padding: 20px; overflow: auto; border-left: 1px solid var(--mat-sys-outline-variant); background: var(--mat-sys-surface-container-lowest); }
+
+.title-input { width: 100%; box-sizing: border-box; margin: 8px 0 24px; padding: 4px 0; font: 600 24px/32px Roboto, sans-serif; background: transparent; color: inherit;
+  border: 1px solid transparent; border-radius: 6px; }
+.title-input:hover, .title-input:focus { border-color: var(--mat-sys-outline-variant); padding-left: 8px; }
+h3 { display: flex; align-items: center; gap: 8px; margin: 28px 0 10px; font: 600 15px/20px Roboto, sans-serif; }
+h3:first-of-type { margin-top: 0; }
+.grow { flex: 1; }
+.md { overflow-wrap: anywhere; } .md :first-child { margin-top: 0; } .md :last-child { margin-bottom: 0; }
+.md code { padding: 1px 6px; border-radius: 4px; background: var(--mat-sys-surface-container-high); font: 12px/16px ui-monospace, monospace; }
+
+.desc { padding: 14px 14px; }
+textarea, .field input, .add input { box-sizing: border-box; width: 100%; padding: 8px 12px; border: 1px solid var(--mat-sys-outline-variant); border-radius: 8px;
+  background: var(--mat-sys-surface-container-lowest); color: inherit; font: 400 14px/20px Roboto, sans-serif; }
+textarea { resize: vertical; display: block; }
+textarea:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: -1px; }
+
+.sub { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; margin-bottom: 8px; }
+.sub.done { background: var(--mat-sys-surface-container-low); }
+.sub.done .t { text-decoration: line-through; color: var(--mat-sys-on-surface-variant); }
+.sub input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(--mat-sys-primary); }
+.add { display: flex; gap: 8px; margin-bottom: 12px; }
+.add input { height: 40px; flex: 1; }
+.add select { height: 40px; }
+.suggest { padding: 12px; margin-bottom: 8px; border: 1px solid color-mix(in srgb, var(--mat-sys-primary) 25%, var(--mat-sys-outline-variant));
+  border-radius: 8px; background: color-mix(in srgb, var(--mat-sys-primary) 6%, transparent); }
+.suggest .lbl { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--mat-sys-primary); font: 500 12px/16px Roboto, sans-serif; letter-spacing: .2px; }
+.suggest .lbl mat-icon { font-size: 14px; width: 14px; height: 14px; }
+.sug { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 6px; font: 400 12px/16px Roboto, sans-serif; }
+.sug:last-child { margin-bottom: 0; }
+
+.link { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 12px; margin-bottom: 8px; border-radius: 8px;
+  border: 1px solid var(--mat-sys-outline-variant); background: var(--mat-sys-surface-container-low); font: 400 13px/18px Roboto, sans-serif; }
+.link .rel { padding: 1px 8px; border-radius: 4px; background: var(--mat-sys-surface-container-highest); color: var(--mat-sys-on-surface-variant); font: 500 11px/16px Roboto, sans-serif; white-space: nowrap; }
+.link .k { font-weight: 500; white-space: nowrap; }
+.link .ti { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-btn { width: 24px; height: 24px; }
+.icon-btn mat-icon { font-size: 18px; width: 18px; height: 18px; }
+
+.add .sel { width: 120px; flex: none; } .add .sel select { height: 40px; }
+.add .sel mat-icon { top: 11px; }
+
+.comment { display: flex; gap: 10px; margin-bottom: 12px; }
+.comment .avatar { width: 28px; height: 28px; margin-top: 2px; }
+.bubble { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--mat-sys-outline-variant); background: var(--mat-sys-surface-container-low); }
+.bubble .who { display: flex; align-items: center; gap: 8px; font: 500 12px/16px Roboto, sans-serif; }
+.bubble .who .muted { font-weight: 400; }
+.btn-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+.btn-row .btn { height: 32px; padding: 0 14px; font-size: 12px; }
+.more { height: 28px; padding: 0 12px; font-size: 12px; margin: 4px 0 8px; }
+.history { margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--mat-sys-outline-variant); font: 400 12px/20px Roboto, sans-serif; }
+.history b { display: block; font-weight: 500; margin-bottom: 2px; }
+
+.field { margin-bottom: 16px; }
+.field > label, .field > .lh { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font: 500 11px/16px Roboto, sans-serif; letter-spacing: .3px; color: var(--mat-sys-on-surface-variant); }
+.hint { padding: 10px; margin-top: 8px; font: 400 12px/16px Roboto, sans-serif; }
+.hint b { margin-left: 4px; }
+.hint .btn { height: 24px; padding: 0 12px; margin-top: 8px; font-size: 11px; }
+.labels { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; }
+.labels .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border-radius: 4px; font: 500 11px/16px Roboto, sans-serif; letter-spacing: .3px; }
+.labels .tag .dot { width: 6px; height: 6px; border-radius: 50%; }
+.labels .tag button { display: grid; place-items: center; width: 14px; height: 14px; padding: 0; border: 0; background: none; }
+.labels .tag button mat-icon { font-size: 12px; width: 12px; height: 12px; }
+.labels .addl { flex-basis: 100%; padding: 0 2px; border: 0; background: none; color: var(--mat-sys-primary); text-align: left; font: 500 12px/16px Roboto, sans-serif; }
+.dates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 0; }
+.dates > div { min-width: 0; }
+.dates .field { display: block; margin: 0; }
+.dates input { height: 36px; min-width: 0; padding: 0 6px; font-size: 11px; }

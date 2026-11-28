@@ -14,7 +14,7 @@ const files = [];
   for (const f of readdirSync(dir)) {
     const p = join(dir, f);
     if (statSync(p).isDirectory()) walk(p);
-    else if (p.endsWith('.ts') && !p.endsWith('.spec.ts') && !/core\/i18n/.test(p)) files.push(p);
+    else if ((p.endsWith('.ts') || p.endsWith('.html')) && !p.endsWith('.spec.ts') && !/core\/i18n/.test(p)) files.push(p);
   }
 })(root);
 
