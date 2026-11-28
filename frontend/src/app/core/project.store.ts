@@ -27,7 +27,7 @@ export class ProjectStore {
   readonly loading = signal(false);
   /** True once the project list has loaded, so an empty list really means "no projects". */
   readonly ready = signal(false);
-  /** Set when the initial project list could not be loaded. */
+  /** Set when init() failed; the shell shows it with a retry button. */
   readonly loadError = signal<string | null>(null);
   /** Bumped on every init/reset so a response from a previous session is dropped. */
   private generation = 0;
@@ -39,7 +39,8 @@ export class ProjectStore {
   constructor() {
     // Load projects whenever a user signs in; clear everything on sign-out.
     effect(() => {
-      if (this.auth.loggedIn()) void this.init();
+      // init() records failures in loadError (shown by the shell); this catch only stops an unhandled rejection.
+      if (this.auth.loggedIn()) this.init().catch(() => undefined);
       else this.reset();
     });
   }
@@ -58,12 +59,17 @@ export class ProjectStore {
   async init(): Promise<void> {
     const gen = ++this.generation;
     this.loadError.set(null);
-    const res = await Promise.all([this.rpc.project.listProjects({}), this.rpc.auth.listUsers({})]).catch((e: unknown) => {
+    try {
+      await this.load(gen);
+    } catch (e) {
       if (gen === this.generation) this.loadError.set(errorMessage(e));
-      return null;
-    });
-    if (!res || gen !== this.generation) return;
-    const [projects, users] = res;
+      throw e;
+    }
+  }
+
+  private async load(gen: number): Promise<void> {
+    const [projects, users] = await Promise.all([this.rpc.project.listProjects({}), this.rpc.auth.listUsers({})]);
+    if (gen !== this.generation) return;
     this.ready.set(true);
     this.projects.set(projects.projects);
     this.users.set(users.users);

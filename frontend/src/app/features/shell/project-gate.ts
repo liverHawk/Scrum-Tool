@@ -12,8 +12,7 @@ import { TPipe } from '../../core/i18n';
   imports: [RouterOutlet, TPipe],
   template: `
     @if (store.current()) { <router-outlet /> }
-    @else if (store.loadError(); as e) { <div class="page"><p class="error-text" role="alert">{{ e }}</p></div> }
-    @else if (store.ready()) { <div class="page"><p class="muted">{{ 'No projects yet. Create one under Settings.' | t }}</p></div> }
+    @else if (store.ready() && !store.loadError()) { <div class="page"><p class="muted">{{ 'No projects yet. Create one under Settings.' | t }}</p></div> }
   `,
 })
 export class ProjectGate {
