@@ -1,5 +1,8 @@
 // Fails when a string used with the translate pipe / I18n.t() has no Japanese entry, or when a translation
 // drops or renames a {placeholder}. Run via `npm run i18n:check` (also part of `make test`).
+//
+// Limitation: it is regex-based and only sees string-literal keys (`'…' | t`, `t('…')`, and the label tables
+// listed below). Keys built by concatenation or template literals are not checked.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
