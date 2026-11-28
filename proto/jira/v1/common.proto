@@ -1,0 +1,172 @@
+syntax = "proto3";
+
+package jira.v1;
+
+option go_package = "jira/backend/gen/jira/v1;jirav1";
+
+// Enums and core models shared by every service.
+
+enum StatusCategory {
+  STATUS_CATEGORY_UNSPECIFIED = 0;
+  STATUS_CATEGORY_TODO = 1;
+  STATUS_CATEGORY_IN_PROGRESS = 2;
+  STATUS_CATEGORY_DONE = 3;
+}
+
+enum IssueType {
+  ISSUE_TYPE_UNSPECIFIED = 0;
+  ISSUE_TYPE_EPIC = 1;
+  ISSUE_TYPE_STORY = 2;
+  ISSUE_TYPE_TASK = 3;
+  ISSUE_TYPE_BUG = 4;
+  ISSUE_TYPE_SUBTASK = 5;
+}
+
+enum IssuePriority {
+  ISSUE_PRIORITY_UNSPECIFIED = 0;
+  ISSUE_PRIORITY_LOWEST = 1;
+  ISSUE_PRIORITY_LOW = 2;
+  ISSUE_PRIORITY_MEDIUM = 3;
+  ISSUE_PRIORITY_HIGH = 4;
+  ISSUE_PRIORITY_HIGHEST = 5;
+}
+
+enum SprintStatus {
+  SPRINT_STATUS_UNSPECIFIED = 0;
+  SPRINT_STATUS_FUTURE = 1;
+  SPRINT_STATUS_ACTIVE = 2;
+  SPRINT_STATUS_CLOSED = 3;
+}
+
+enum LinkType {
+  LINK_TYPE_UNSPECIFIED = 0;
+  LINK_TYPE_BLOCKS = 1;
+  LINK_TYPE_BLOCKED_BY = 2;
+  LINK_TYPE_RELATES_TO = 3;
+  LINK_TYPE_DUPLICATES = 4;
+}
+
+enum RetroCategory {
+  RETRO_CATEGORY_UNSPECIFIED = 0;
+  RETRO_CATEGORY_KEEP = 1;
+  RETRO_CATEGORY_PROBLEM = 2;
+  RETRO_CATEGORY_TRY = 3;
+}
+
+message User {
+  string id = 1;
+  string email = 2;
+  string name = 3;
+  string avatar_url = 4;
+  string created_at = 5;
+}
+
+message Project {
+  string id = 1;
+  string key = 2;
+  string name = 3;
+  string description = 4;
+  string owner_id = 5;
+  int32 issue_seq = 6;
+  string created_at = 7;
+}
+
+message WorkflowStatus {
+  string id = 1;
+  string project_id = 2;
+  string name = 3;
+  StatusCategory category = 4;
+  string color = 5;
+  int32 position = 6;
+}
+
+message Label {
+  string id = 1;
+  string project_id = 2;
+  string name = 3;
+  string color = 4;
+}
+
+message Sprint {
+  string id = 1;
+  string project_id = 2;
+  string name = 3;
+  string goal = 4;
+  SprintStatus status = 5;
+  string start_date = 6;
+  string end_date = 7;
+  int32 committed_points = 8;
+  int32 completed_points = 9;
+  string created_at = 10;
+}
+
+message Issue {
+  string id = 1;
+  string project_id = 2;
+  string key = 3;
+  IssueType type = 4;
+  string title = 5;
+  string description = 6;
+  string status_id = 7;
+  IssuePriority priority = 8;
+  int32 story_points = 9;
+  double rank = 10;
+  string epic_id = 11;
+  string parent_id = 12;
+  string sprint_id = 13;
+  string assignee_id = 14;
+  string reporter_id = 15;
+  string start_date = 16;
+  string due_date = 17;
+  repeated Label labels = 18;
+  int32 subtask_count = 19;
+  int32 subtask_done_count = 20;
+  string created_at = 21;
+  string updated_at = 22;
+}
+
+message Comment {
+  string id = 1;
+  string issue_id = 2;
+  string author_id = 3;
+  string author_name = 4;
+  string author_avatar_url = 5;
+  string body = 6;
+  string created_at = 7;
+}
+
+message IssueLink {
+  string id = 1;
+  string source_issue_id = 2;
+  string target_issue_id = 3;
+  LinkType link_type = 4;
+  string linked_issue_id = 5;
+  string linked_issue_key = 6;
+  string linked_issue_title = 7;
+  IssueType linked_issue_type = 8;
+  string linked_issue_status_id = 9;
+}
+
+message IssueHistory {
+  string id = 1;
+  string issue_id = 2;
+  string actor_id = 3;
+  string actor_name = 4;
+  string field = 5;
+  string old_value = 6;
+  string new_value = 7;
+  string created_at = 8;
+}
+
+message RetroItem {
+  string id = 1;
+  string sprint_id = 2;
+  RetroCategory category = 3;
+  string content = 4;
+  string author_id = 5;
+  string author_name = 6;
+  int32 votes = 7;
+  string created_at = 8;
+  // Whether the caller has voted for this item; each user votes at most once per item.
+  bool voted_by_me = 9;
+}

@@ -1,0 +1,53 @@
+syntax = "proto3";
+
+package jira.v1;
+
+import "jira/v1/common.proto";
+
+option go_package = "jira/backend/gen/jira/v1;jirav1";
+
+service RetroService {
+  rpc ListRetroItems(ListRetroItemsRequest) returns (ListRetroItemsResponse);
+  rpc CreateRetroItem(CreateRetroItemRequest) returns (CreateRetroItemResponse);
+  rpc UpdateRetroItem(UpdateRetroItemRequest) returns (UpdateRetroItemResponse);
+  rpc DeleteRetroItem(DeleteRetroItemRequest) returns (DeleteRetroItemResponse);
+  rpc VoteRetroItem(VoteRetroItemRequest) returns (VoteRetroItemResponse);
+}
+
+message ListRetroItemsRequest {
+  string sprint_id = 1;
+}
+message ListRetroItemsResponse {
+  repeated RetroItem items = 1;
+}
+
+message CreateRetroItemRequest {
+  string sprint_id = 1;
+  RetroCategory category = 2;
+  string content = 3;
+}
+message CreateRetroItemResponse {
+  RetroItem item = 1;
+}
+
+message UpdateRetroItemRequest {
+  string id = 1;
+  RetroCategory category = 2;
+  string content = 3;
+}
+message UpdateRetroItemResponse {
+  RetroItem item = 1;
+}
+
+message DeleteRetroItemRequest {
+  string id = 1;
+}
+message DeleteRetroItemResponse {}
+
+message VoteRetroItemRequest {
+  string id = 1;
+  int32 delta = 2;
+}
+message VoteRetroItemResponse {
+  RetroItem item = 1;
+}

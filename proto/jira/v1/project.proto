@@ -1,0 +1,122 @@
+syntax = "proto3";
+
+package jira.v1;
+
+import "jira/v1/common.proto";
+
+option go_package = "jira/backend/gen/jira/v1;jirav1";
+
+service ProjectService {
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  rpc GetProject(GetProjectRequest) returns (GetProjectResponse);
+  rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse);
+  rpc UpdateProject(UpdateProjectRequest) returns (UpdateProjectResponse);
+  rpc DeleteProject(DeleteProjectRequest) returns (DeleteProjectResponse);
+
+  rpc ListStatuses(ListStatusesRequest) returns (ListStatusesResponse);
+  rpc CreateStatus(CreateStatusRequest) returns (CreateStatusResponse);
+  rpc UpdateStatus(UpdateStatusRequest) returns (UpdateStatusResponse);
+  rpc ReorderStatuses(ReorderStatusesRequest) returns (ReorderStatusesResponse);
+  rpc DeleteStatus(DeleteStatusRequest) returns (DeleteStatusResponse);
+
+  rpc ListLabels(ListLabelsRequest) returns (ListLabelsResponse);
+  rpc CreateLabel(CreateLabelRequest) returns (CreateLabelResponse);
+  rpc DeleteLabel(DeleteLabelRequest) returns (DeleteLabelResponse);
+}
+
+message ListProjectsRequest {}
+message ListProjectsResponse {
+  repeated Project projects = 1;
+}
+
+message GetProjectRequest {
+  string id = 1;
+}
+message GetProjectResponse {
+  Project project = 1;
+}
+
+message CreateProjectRequest {
+  string key = 1;
+  string name = 2;
+  string description = 3;
+}
+message CreateProjectResponse {
+  Project project = 1;
+}
+
+message UpdateProjectRequest {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+}
+message UpdateProjectResponse {
+  Project project = 1;
+}
+
+message DeleteProjectRequest {
+  string id = 1;
+}
+message DeleteProjectResponse {}
+
+message ListStatusesRequest {
+  string project_id = 1;
+}
+message ListStatusesResponse {
+  repeated WorkflowStatus statuses = 1;
+}
+
+message CreateStatusRequest {
+  string project_id = 1;
+  string name = 2;
+  StatusCategory category = 3;
+  string color = 4;
+}
+message CreateStatusResponse {
+  WorkflowStatus status = 1;
+}
+
+message UpdateStatusRequest {
+  string id = 1;
+  string name = 2;
+  StatusCategory category = 3;
+  string color = 4;
+}
+message UpdateStatusResponse {
+  WorkflowStatus status = 1;
+}
+
+message ReorderStatusesRequest {
+  string project_id = 1;
+  repeated string status_ids = 2;
+}
+message ReorderStatusesResponse {
+  repeated WorkflowStatus statuses = 1;
+}
+
+message DeleteStatusRequest {
+  string id = 1;
+  string fallback_status_id = 2;
+}
+message DeleteStatusResponse {}
+
+message ListLabelsRequest {
+  string project_id = 1;
+}
+message ListLabelsResponse {
+  repeated Label labels = 1;
+}
+
+message CreateLabelRequest {
+  string project_id = 1;
+  string name = 2;
+  string color = 3;
+}
+message CreateLabelResponse {
+  Label label = 1;
+}
+
+message DeleteLabelRequest {
+  string id = 1;
+}
+message DeleteLabelResponse {}

@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
-import { Sprint, SprintStatus } from '../../../gen/jira/v1/jira_pb';
+import { Sprint, SprintStatus } from '../../../gen/jira/v1/common_pb';
 import { ProjectStore } from '../../core/project.store';
 import { Rpc, errorMessage } from '../../core/rpc.service';
 import { I18n, TPipe } from '../../core/i18n';

@@ -2,7 +2,7 @@ import { CdkDragDrop, DragDropModule, moveItemInArray } from '@angular/cdk/drag-
 import { Component, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
-import { StatusCategory, WorkflowStatus } from '../../../gen/jira/v1/jira_pb';
+import { StatusCategory, WorkflowStatus } from '../../../gen/jira/v1/common_pb';
 import { AuthStore } from '../../core/auth.store';
 import { ProjectStore } from '../../core/project.store';
 import { Rpc, errorMessage } from '../../core/rpc.service';

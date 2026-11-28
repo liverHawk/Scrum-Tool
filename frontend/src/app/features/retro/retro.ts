@@ -1,7 +1,7 @@
 import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
-import { RetroCategory, RetroItem, SprintStatus } from '../../../gen/jira/v1/jira_pb';
+import { RetroCategory, RetroItem, SprintStatus } from '../../../gen/jira/v1/common_pb';
 import { renderMarkdown } from '../../core/markdown';
 import { ProjectStore } from '../../core/project.store';
 import { Rpc, errorMessage } from '../../core/rpc.service';

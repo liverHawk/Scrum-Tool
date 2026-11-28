@@ -1,15 +1,13 @@
 import { Injectable } from '@angular/core';
 import { Client, ConnectError, createClient } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
-import {
-  AiService,
-  AuthService,
-  IssueService,
-  ProjectService,
-  ReportService,
-  RetroService,
-  SprintService,
-} from '../../gen/jira/v1/jira_pb';
+import { AiService } from '../../gen/jira/v1/ai_pb';
+import { AuthService } from '../../gen/jira/v1/auth_pb';
+import { IssueService } from '../../gen/jira/v1/issue_pb';
+import { ProjectService } from '../../gen/jira/v1/project_pb';
+import { ReportService } from '../../gen/jira/v1/report_pb';
+import { RetroService } from '../../gen/jira/v1/retro_pb';
+import { SprintService } from '../../gen/jira/v1/sprint_pb';
 
 /** Human-readable message for any thrown value (ConnectError carries the server's message). */
 export function errorMessage(e: unknown): string {

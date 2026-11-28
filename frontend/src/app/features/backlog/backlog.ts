@@ -3,7 +3,7 @@ import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
-import { Issue, IssueType, Sprint, SprintStatus, StatusCategory } from '../../../gen/jira/v1/jira_pb';
+import { Issue, IssueType, Sprint, SprintStatus, StatusCategory } from '../../../gen/jira/v1/common_pb';
 import { issueSearch } from '../../core/semantic-search';
 import { ProjectStore } from '../../core/project.store';
 import { rankAmong } from '../../core/rank';

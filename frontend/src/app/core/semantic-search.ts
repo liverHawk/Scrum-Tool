@@ -1,4 +1,4 @@
-import { Issue } from '../../gen/jira/v1/jira_pb';
+import { Issue } from '../../gen/jira/v1/common_pb';
 import { Signal, computed, effect, inject, signal } from '@angular/core';
 import { ProjectStore } from './project.store';
 import { Rpc } from './rpc.service';

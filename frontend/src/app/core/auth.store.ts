@@ -1,6 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { User } from '../../gen/jira/v1/jira_pb';
+import { User } from '../../gen/jira/v1/common_pb';
 import { Rpc } from './rpc.service';
 
 @Injectable({ providedIn: 'root' })

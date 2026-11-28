@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package jira.v1;
+
+import "jira/v1/common.proto";
+
+option go_package = "jira/backend/gen/jira/v1;jirav1";
+
+service ReportService {
+  rpc GetBurndownReport(GetBurndownReportRequest) returns (GetBurndownReportResponse);
+  rpc GetVelocityReport(GetVelocityReportRequest) returns (GetVelocityReportResponse);
+  rpc GetEpicRoadmap(GetEpicRoadmapRequest) returns (GetEpicRoadmapResponse);
+}
+
+message GetBurndownReportRequest {
+  string sprint_id = 1;
+}
+
+message BurndownPoint {
+  string date = 1;
+  double ideal_remaining = 2;
+  double actual_remaining = 3;
+}
+
+message GetBurndownReportResponse {
+  Sprint sprint = 1;
+  int32 total_points = 2;
+  repeated BurndownPoint points = 3;
+}
+
+message GetVelocityReportRequest {
+  string project_id = 1;
+}
+
+message VelocityBar {
+  string sprint_id = 1;
+  string sprint_name = 2;
+  SprintStatus status = 3;
+  int32 committed_points = 4;
+  int32 completed_points = 5;
+}
+
+message GetVelocityReportResponse {
+  repeated VelocityBar bars = 1;
+}
+
+message GetEpicRoadmapRequest {
+  string project_id = 1;
+}
+
+message EpicRoadmapItem {
+  Issue epic = 1;
+  int32 total_issues = 2;
+  int32 done_issues = 3;
+  int32 total_points = 4;
+  int32 done_points = 5;
+  repeated Issue children = 6;
+}
+
+message GetEpicRoadmapResponse {
+  repeated EpicRoadmapItem epics = 1;
+}

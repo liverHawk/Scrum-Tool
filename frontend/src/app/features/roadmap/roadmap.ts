@@ -1,7 +1,8 @@
 import { DecimalPipe } from '@angular/common';
 import { Component, computed, effect, inject, signal } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
-import { EpicRoadmapItem, Issue, StatusCategory } from '../../../gen/jira/v1/jira_pb';
+import { Issue, StatusCategory } from '../../../gen/jira/v1/common_pb';
+import { EpicRoadmapItem } from '../../../gen/jira/v1/report_pb';
 import { ProjectStore } from '../../core/project.store';
 import { Rpc, errorMessage } from '../../core/rpc.service';
 import { TYPE_META } from '../../core/ui';
