@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver for postgres:// URLs
 	_ "modernc.org/sqlite"
 )
 

@@ -1,0 +1,702 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strconv"
+	"strings"
+
+	"connectrpc.com/connect"
+	"github.com/google/uuid"
+
+	jirav1 "jira/backend/gen/jira/v1"
+	"jira/backend/internal/db"
+)
+
+type IssueService struct{ *Deps }
+
+// issueSelect lists issue columns plus subtask counters. Keep in sync with scanIssue.
+const issueSelect = `
+	SELECT i.id, i.project_id, i.key, i.type, i.title, i.description, i.status_id, i.priority,
+	       i.story_points, i.rank, i.epic_id, i.parent_id, i.sprint_id, i.assignee_id, i.reporter_id,
+	       i.start_date, i.due_date, i.created_at, i.updated_at,
+	       (SELECT COUNT(*) FROM issues c WHERE c.parent_id = i.id),
+	       (SELECT COUNT(*) FROM issues c JOIN workflow_statuses cs ON cs.id = c.status_id
+	         WHERE c.parent_id = i.id AND cs.category = 'DONE')
+	FROM issues i`
+
+func scanIssue(r scanner) (*jirav1.Issue, error) {
+	var is jirav1.Issue
+	var typ, prio string
+	var epic, parent, sprint, assignee, reporter sql.NullString
+	var sub, subDone int
+	err := r.Scan(&is.Id, &is.ProjectId, &is.Key, &typ, &is.Title, &is.Description, &is.StatusId, &prio,
+		&is.StoryPoints, &is.Rank, &epic, &parent, &sprint, &assignee, &reporter,
+		&is.StartDate, &is.DueDate, &is.CreatedAt, &is.UpdatedAt, &sub, &subDone)
+	if err != nil {
+		return nil, err
+	}
+	is.Type = issueTypeFromDB(typ)
+	is.Priority = priorityFromDB(prio)
+	is.EpicId, is.ParentId, is.SprintId = epic.String, parent.String, sprint.String
+	is.AssigneeId, is.ReporterId = assignee.String, reporter.String
+	is.SubtaskCount, is.SubtaskDoneCount = int32(sub), int32(subDone)
+	return &is, nil
+}
+
+// queryIssues runs issueSelect with the given suffix and attaches labels in one extra query.
+func queryIssues(ctx context.Context, s *db.Store, suffix string, args ...any) ([]*jirav1.Issue, error) {
+	rows, err := s.Query(ctx, issueSelect+" "+suffix, args...)
+	if err != nil {
+		return nil, err
+	}
+	var out []*jirav1.Issue
+	for rows.Next() {
+		is, err := scanIssue(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, is)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, attachLabels(ctx, s, out)
+}
+
+func attachLabels(ctx context.Context, s *db.Store, issues []*jirav1.Issue) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	byID := make(map[string]*jirav1.Issue, len(issues))
+	ids := make([]string, 0, len(issues))
+	for _, is := range issues {
+		byID[is.Id] = is
+		ids = append(ids, is.Id)
+	}
+	// Chunk to stay below SQLite's bound-variable limit.
+	const chunk = 500
+	for start := 0; start < len(ids); start += chunk {
+		end := min(start+chunk, len(ids))
+		part := ids[start:end]
+		rows, err := s.Query(ctx, `SELECT il.issue_id, l.id, l.project_id, l.name, l.color
+			FROM issue_labels il JOIN labels l ON l.id = il.label_id
+			WHERE il.issue_id IN (`+placeholders(len(part))+`) ORDER BY l.name`, strsToAny(part)...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var issueID string
+			var l jirav1.Label
+			if err := rows.Scan(&issueID, &l.Id, &l.ProjectId, &l.Name, &l.Color); err != nil {
+				rows.Close()
+				return err
+			}
+			byID[issueID].Labels = append(byID[issueID].Labels, &l)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *IssueService) getIssue(ctx context.Context, id string) (*jirav1.Issue, error) {
+	list, err := queryIssues(ctx, s.Store, `WHERE i.id = ?`, id)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	if len(list) == 0 {
+		return nil, errNotFound("issue")
+	}
+	return list[0], nil
+}
+
+func recordHistory(ctx context.Context, tx *db.Tx, issueID, actorID, field, oldV, newV string) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO issue_history (id, issue_id, actor_id, field, old_value, new_value, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		uuid.NewString(), issueID, nullStr(actorID), field, oldV, newV, now())
+	return err
+}
+
+// ---- List / Get -------------------------------------------------------------------
+
+func (s *IssueService) ListIssues(ctx context.Context, req *connect.Request[jirav1.ListIssuesRequest]) (*connect.Response[jirav1.ListIssuesResponse], error) {
+	m := req.Msg
+	if m.ProjectId == "" {
+		return nil, errInvalid("project_id is required")
+	}
+	conds := []string{"i.project_id = ?"}
+	args := []any{m.ProjectId}
+	if m.SprintId != "" {
+		conds, args = append(conds, "i.sprint_id = ?"), append(args, m.SprintId)
+	}
+	if m.BacklogOnly {
+		conds = append(conds, "i.sprint_id IS NULL")
+	}
+	if m.EpicId != "" {
+		conds, args = append(conds, "i.epic_id = ?"), append(args, m.EpicId)
+	}
+	if m.Type != jirav1.IssueType_ISSUE_TYPE_UNSPECIFIED {
+		conds, args = append(conds, "i.type = ?"), append(args, issueTypeToDB(m.Type))
+	}
+	if m.Priority != jirav1.IssuePriority_ISSUE_PRIORITY_UNSPECIFIED {
+		conds, args = append(conds, "i.priority = ?"), append(args, priorityToDB(m.Priority))
+	}
+	if m.StatusId != "" {
+		conds, args = append(conds, "i.status_id = ?"), append(args, m.StatusId)
+	}
+	if q := strings.TrimSpace(m.Search); q != "" {
+		like := "%" + strings.ToLower(escapeLike(q)) + "%"
+		conds = append(conds, `(LOWER(i.title) LIKE ? ESCAPE '\' OR LOWER(i.key) LIKE ? ESCAPE '\')`)
+		args = append(args, like, like)
+	}
+	list, err := queryIssues(ctx, s.Store, "WHERE "+strings.Join(conds, " AND ")+" ORDER BY i.rank, i.created_at", args...)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	return connect.NewResponse(&jirav1.ListIssuesResponse{Issues: list}), nil
+}
+
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
+func (s *IssueService) GetIssue(ctx context.Context, req *connect.Request[jirav1.GetIssueRequest]) (*connect.Response[jirav1.GetIssueResponse], error) {
+	is, err := s.getIssue(ctx, req.Msg.Id)
+	if err != nil {
+		return nil, err
+	}
+	out := &jirav1.GetIssueResponse{Issue: is}
+
+	if out.Subtasks, err = queryIssues(ctx, s.Store, `WHERE i.parent_id = ? ORDER BY i.rank, i.created_at`, is.Id); err != nil {
+		return nil, errInternal(err)
+	}
+
+	crows, err := s.Store.Query(ctx, `SELECT c.id, c.issue_id, c.author_id, u.name, u.avatar_url, c.body, c.created_at
+		FROM comments c JOIN users u ON u.id = c.author_id WHERE c.issue_id = ? ORDER BY c.created_at`, is.Id)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	for crows.Next() {
+		var c jirav1.Comment
+		if err := crows.Scan(&c.Id, &c.IssueId, &c.AuthorId, &c.AuthorName, &c.AuthorAvatarUrl, &c.Body, &c.CreatedAt); err != nil {
+			crows.Close()
+			return nil, errInternal(err)
+		}
+		out.Comments = append(out.Comments, &c)
+	}
+	crows.Close()
+
+	if out.Links, err = s.listLinks(ctx, is.Id); err != nil {
+		return nil, err
+	}
+
+	hrows, err := s.Store.Query(ctx, `SELECT h.id, h.issue_id, COALESCE(h.actor_id, ''), COALESCE(u.name, ''), h.field, h.old_value, h.new_value, h.created_at
+		FROM issue_history h LEFT JOIN users u ON u.id = h.actor_id WHERE h.issue_id = ? ORDER BY h.created_at DESC`, is.Id)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer hrows.Close()
+	for hrows.Next() {
+		var h jirav1.IssueHistory
+		if err := hrows.Scan(&h.Id, &h.IssueId, &h.ActorId, &h.ActorName, &h.Field, &h.OldValue, &h.NewValue, &h.CreatedAt); err != nil {
+			return nil, errInternal(err)
+		}
+		out.History = append(out.History, &h)
+	}
+	return connect.NewResponse(out), hrows.Err()
+}
+
+// ---- Create -----------------------------------------------------------------------
+
+// validateRefs checks that referenced status/sprint/epic/parent belong to the project.
+func validateRefs(ctx context.Context, s *db.Store, projectID, statusID, sprintID, epicID, parentID string) error {
+	check := func(table, id, label string) error {
+		if id == "" {
+			return nil
+		}
+		var n int
+		if err := s.QueryRow(ctx, `SELECT COUNT(*) FROM `+table+` WHERE id = ? AND project_id = ?`, id, projectID).Scan(&n); err != nil {
+			return errInternal(err)
+		}
+		if n == 0 {
+			return errInvalid(label + " does not belong to this project")
+		}
+		return nil
+	}
+	if err := check("workflow_statuses", statusID, "status"); err != nil {
+		return err
+	}
+	if err := check("sprints", sprintID, "sprint"); err != nil {
+		return err
+	}
+	if err := check("issues", epicID, "epic"); err != nil {
+		return err
+	}
+	return check("issues", parentID, "parent issue")
+}
+
+func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jirav1.CreateIssueRequest]) (*connect.Response[jirav1.CreateIssueResponse], error) {
+	user, err := mustUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m := req.Msg
+	title := strings.TrimSpace(m.Title)
+	if title == "" {
+		return nil, errInvalid("title is required")
+	}
+	if m.StoryPoints < 0 {
+		return nil, errInvalid("story_points must be >= 0")
+	}
+	typ := issueTypeToDB(m.Type)
+	if typ == "SUBTASK" && m.ParentId == "" {
+		return nil, errInvalid("a subtask requires parent_id")
+	}
+	if err := s.requireProject(ctx, m.ProjectId); err != nil {
+		return nil, err
+	}
+	statusID := m.StatusId
+	if statusID == "" {
+		if err := s.Store.QueryRow(ctx, `SELECT id FROM workflow_statuses WHERE project_id = ? ORDER BY position LIMIT 1`, m.ProjectId).Scan(&statusID); err != nil {
+			return nil, errInternal(err)
+		}
+	}
+	if err := validateRefs(ctx, s.Store, m.ProjectId, statusID, m.SprintId, m.EpicId, m.ParentId); err != nil {
+		return nil, err
+	}
+	prio := priorityToDB(m.Priority)
+
+	tx, err := s.Store.BeginTx(ctx)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer tx.Rollback()
+
+	// UPDATE first so concurrent creators serialize on the project row before reading the sequence.
+	if _, err := tx.Exec(ctx, `UPDATE projects SET issue_seq = issue_seq + 1 WHERE id = ?`, m.ProjectId); err != nil {
+		return nil, errInternal(err)
+	}
+	var key string
+	var seq int
+	if err := tx.QueryRow(ctx, `SELECT key, issue_seq FROM projects WHERE id = ?`, m.ProjectId).Scan(&key, &seq); err != nil {
+		return nil, errInternal(err)
+	}
+	var maxRank float64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(rank), 0) FROM issues WHERE project_id = ?`, m.ProjectId).Scan(&maxRank); err != nil {
+		return nil, errInternal(err)
+	}
+
+	id, ts := uuid.NewString(), now()
+	if _, err := tx.Exec(ctx, `INSERT INTO issues
+		(id, project_id, key, type, title, description, status_id, priority, story_points, rank,
+		 epic_id, parent_id, sprint_id, assignee_id, reporter_id, start_date, due_date, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, m.ProjectId, key+"-"+strconv.Itoa(seq), typ, title, m.Description, statusID, prio, m.StoryPoints, maxRank+1000,
+		nullStr(m.EpicId), nullStr(m.ParentId), nullStr(m.SprintId), nullStr(m.AssigneeId), user.Id,
+		m.StartDate, m.DueDate, ts, ts); err != nil {
+		return nil, errInternal(err)
+	}
+	for _, lid := range dedupe(m.LabelIds) {
+		if err := insertIssueLabel(ctx, tx, id, lid, m.ProjectId); err != nil {
+			return nil, err
+		}
+	}
+	if err := recordHistory(ctx, tx, id, user.Id, "created", "", key+"-"+strconv.Itoa(seq)); err != nil {
+		return nil, errInternal(err)
+	}
+	// Seed status/sprint history so burndown can reconstruct the initial state.
+	if m.SprintId != "" {
+		if err := recordHistory(ctx, tx, id, user.Id, "sprint_id", "", m.SprintId); err != nil {
+			return nil, errInternal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errInternal(err)
+	}
+	is, err := s.getIssue(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&jirav1.CreateIssueResponse{Issue: is}), nil
+}
+
+func insertIssueLabel(ctx context.Context, tx *db.Tx, issueID, labelID, projectID string) error {
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM labels WHERE id = ? AND project_id = ?`, labelID, projectID).Scan(&n); err != nil {
+		return errInternal(err)
+	}
+	if n == 0 {
+		return errInvalid("label does not belong to this project")
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO issue_labels (issue_id, label_id) VALUES (?, ?)`, issueID, labelID); err != nil {
+		return errInternal(err)
+	}
+	return nil
+}
+
+func dedupe(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range in {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// ---- Update -----------------------------------------------------------------------
+
+type change struct {
+	col, field, oldV, newV string
+	val                    any
+}
+
+func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jirav1.UpdateIssueRequest]) (*connect.Response[jirav1.UpdateIssueResponse], error) {
+	user, err := mustUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m := req.Msg
+	cur, err := s.getIssue(ctx, m.Id)
+	if err != nil {
+		return nil, err
+	}
+
+	var changes []change
+	str := func(col, old string, nv *string, nullable bool) {
+		if nv == nil || *nv == old {
+			return
+		}
+		var v any = *nv
+		if nullable {
+			v = nullStr(*nv)
+		}
+		changes = append(changes, change{col, col, old, *nv, v})
+	}
+	if m.Title != nil {
+		t := strings.TrimSpace(*m.Title)
+		if t == "" {
+			return nil, errInvalid("title cannot be empty")
+		}
+		str("title", cur.Title, &t, false)
+	}
+	str("description", cur.Description, m.Description, false)
+	str("status_id", cur.StatusId, m.StatusId, false)
+	str("epic_id", cur.EpicId, m.EpicId, true)
+	str("parent_id", cur.ParentId, m.ParentId, true)
+	str("sprint_id", cur.SprintId, m.SprintId, true)
+	str("assignee_id", cur.AssigneeId, m.AssigneeId, true)
+	str("start_date", cur.StartDate, m.StartDate, false)
+	str("due_date", cur.DueDate, m.DueDate, false)
+	if m.Type != nil && *m.Type != cur.Type {
+		changes = append(changes, change{"type", "type", issueTypeToDB(cur.Type), issueTypeToDB(*m.Type), issueTypeToDB(*m.Type)})
+	}
+	if m.Priority != nil && *m.Priority != cur.Priority {
+		changes = append(changes, change{"priority", "priority", priorityToDB(cur.Priority), priorityToDB(*m.Priority), priorityToDB(*m.Priority)})
+	}
+	if m.StoryPoints != nil && *m.StoryPoints != cur.StoryPoints {
+		if *m.StoryPoints < 0 {
+			return nil, errInvalid("story_points must be >= 0")
+		}
+		changes = append(changes, change{"story_points", "story_points",
+			strconv.Itoa(int(cur.StoryPoints)), strconv.Itoa(int(*m.StoryPoints)), *m.StoryPoints})
+	}
+
+	// Validate references that are changing (empty means "clear").
+	pick := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	if err := validateRefs(ctx, s.Store, cur.ProjectId, pick(m.StatusId), pick(m.SprintId), pick(m.EpicId), pick(m.ParentId)); err != nil {
+		return nil, err
+	}
+	if m.StatusId != nil && *m.StatusId == "" {
+		return nil, errInvalid("status_id cannot be empty")
+	}
+	if m.ParentId != nil && *m.ParentId == m.Id || m.EpicId != nil && *m.EpicId == m.Id {
+		return nil, errInvalid("an issue cannot reference itself")
+	}
+
+	tx, err := s.Store.BeginTx(ctx)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer tx.Rollback()
+
+	if len(changes) > 0 {
+		sets := make([]string, 0, len(changes)+1)
+		args := make([]any, 0, len(changes)+2)
+		for _, c := range changes {
+			sets = append(sets, c.col+" = ?")
+			args = append(args, c.val)
+		}
+		sets, args = append(sets, "updated_at = ?"), append(args, now())
+		args = append(args, m.Id)
+		if _, err := tx.Exec(ctx, `UPDATE issues SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...); err != nil {
+			return nil, errInternal(err)
+		}
+		for _, c := range changes {
+			if c.field == "description" { // avoid storing huge diffs
+				c.oldV, c.newV = "", ""
+			}
+			if err := recordHistory(ctx, tx, m.Id, user.Id, c.field, c.oldV, c.newV); err != nil {
+				return nil, errInternal(err)
+			}
+		}
+	}
+
+	if m.UpdateLabels {
+		if _, err := tx.Exec(ctx, `DELETE FROM issue_labels WHERE issue_id = ?`, m.Id); err != nil {
+			return nil, errInternal(err)
+		}
+		for _, lid := range dedupe(m.LabelIds) {
+			if err := insertIssueLabel(ctx, tx, m.Id, lid, cur.ProjectId); err != nil {
+				return nil, err
+			}
+		}
+		if len(changes) == 0 {
+			if _, err := tx.Exec(ctx, `UPDATE issues SET updated_at = ? WHERE id = ?`, now(), m.Id); err != nil {
+				return nil, errInternal(err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errInternal(err)
+	}
+	is, err := s.getIssue(ctx, m.Id)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&jirav1.UpdateIssueResponse{Issue: is}), nil
+}
+
+func (s *IssueService) DeleteIssue(ctx context.Context, req *connect.Request[jirav1.DeleteIssueRequest]) (*connect.Response[jirav1.DeleteIssueResponse], error) {
+	res, err := s.Store.Exec(ctx, `DELETE FROM issues WHERE id = ?`, req.Msg.Id)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, errNotFound("issue")
+	}
+	return connect.NewResponse(&jirav1.DeleteIssueResponse{}), nil
+}
+
+// MoveIssue updates status, sprint and rank in one call (board / backlog drag & drop).
+func (s *IssueService) MoveIssue(ctx context.Context, req *connect.Request[jirav1.MoveIssueRequest]) (*connect.Response[jirav1.MoveIssueResponse], error) {
+	user, err := mustUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m := req.Msg
+	cur, err := s.getIssue(ctx, m.Id)
+	if err != nil {
+		return nil, err
+	}
+	newSprint := cur.SprintId
+	if m.UpdateSprint {
+		newSprint = m.SprintId
+	}
+	if err := validateRefs(ctx, s.Store, cur.ProjectId, m.StatusId, newSprint, "", ""); err != nil {
+		return nil, err
+	}
+	newStatus := cur.StatusId
+	if m.StatusId != "" {
+		newStatus = m.StatusId
+	}
+	newRank := cur.Rank
+	if m.Rank > 0 {
+		newRank = m.Rank
+	}
+
+	tx, err := s.Store.BeginTx(ctx)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(ctx, `UPDATE issues SET status_id = ?, sprint_id = ?, rank = ?, updated_at = ? WHERE id = ?`,
+		newStatus, nullStr(newSprint), newRank, now(), m.Id); err != nil {
+		return nil, errInternal(err)
+	}
+	if newStatus != cur.StatusId {
+		if err := recordHistory(ctx, tx, m.Id, user.Id, "status_id", cur.StatusId, newStatus); err != nil {
+			return nil, errInternal(err)
+		}
+	}
+	if newSprint != cur.SprintId {
+		if err := recordHistory(ctx, tx, m.Id, user.Id, "sprint_id", cur.SprintId, newSprint); err != nil {
+			return nil, errInternal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errInternal(err)
+	}
+	is, err := s.getIssue(ctx, m.Id)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&jirav1.MoveIssueResponse{Issue: is}), nil
+}
+
+// ---- Comments ---------------------------------------------------------------------
+
+func (s *IssueService) AddComment(ctx context.Context, req *connect.Request[jirav1.AddCommentRequest]) (*connect.Response[jirav1.AddCommentResponse], error) {
+	user, err := mustUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body := strings.TrimSpace(req.Msg.Body)
+	if body == "" {
+		return nil, errInvalid("comment body is required")
+	}
+	if _, err := s.getIssue(ctx, req.Msg.IssueId); err != nil {
+		return nil, err
+	}
+	c := &jirav1.Comment{Id: uuid.NewString(), IssueId: req.Msg.IssueId, AuthorId: user.Id, AuthorName: user.Name,
+		AuthorAvatarUrl: user.AvatarUrl, Body: body, CreatedAt: now()}
+	if _, err := s.Store.Exec(ctx, `INSERT INTO comments (id, issue_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)`,
+		c.Id, c.IssueId, c.AuthorId, c.Body, c.CreatedAt); err != nil {
+		return nil, errInternal(err)
+	}
+	return connect.NewResponse(&jirav1.AddCommentResponse{Comment: c}), nil
+}
+
+func (s *IssueService) DeleteComment(ctx context.Context, req *connect.Request[jirav1.DeleteCommentRequest]) (*connect.Response[jirav1.DeleteCommentResponse], error) {
+	user, err := mustUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var author string
+	if err := s.Store.QueryRow(ctx, `SELECT author_id FROM comments WHERE id = ?`, req.Msg.Id).Scan(&author); err != nil {
+		if isNoRows(err) {
+			return nil, errNotFound("comment")
+		}
+		return nil, errInternal(err)
+	}
+	if author != user.Id {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("only the author can delete a comment"))
+	}
+	if _, err := s.Store.Exec(ctx, `DELETE FROM comments WHERE id = ?`, req.Msg.Id); err != nil {
+		return nil, errInternal(err)
+	}
+	return connect.NewResponse(&jirav1.DeleteCommentResponse{}), nil
+}
+
+// ---- Links ------------------------------------------------------------------------
+// The DB stores BLOCKS / RELATES_TO / DUPLICATES from source to target. BLOCKED_BY is a
+// view of a BLOCKS row seen from the target, and is stored by swapping the endpoints.
+
+func (s *IssueService) listLinks(ctx context.Context, issueID string) ([]*jirav1.IssueLink, error) {
+	rows, err := s.Store.Query(ctx, `
+		SELECT l.id, l.source_issue_id, l.target_issue_id, l.link_type,
+		       o.id, o.key, o.title, o.type, o.status_id
+		FROM issue_links l
+		JOIN issues o ON o.id = CASE WHEN l.source_issue_id = ? THEN l.target_issue_id ELSE l.source_issue_id END
+		WHERE l.source_issue_id = ? OR l.target_issue_id = ?
+		ORDER BY o.key`, issueID, issueID, issueID)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer rows.Close()
+	var out []*jirav1.IssueLink
+	for rows.Next() {
+		var l jirav1.IssueLink
+		var lt, ot string
+		if err := rows.Scan(&l.Id, &l.SourceIssueId, &l.TargetIssueId, &lt,
+			&l.LinkedIssueId, &l.LinkedIssueKey, &l.LinkedIssueTitle, &ot, &l.LinkedIssueStatusId); err != nil {
+			return nil, errInternal(err)
+		}
+		l.LinkedIssueType = issueTypeFromDB(ot)
+		incoming := l.TargetIssueId == issueID
+		switch lt {
+		case "BLOCKS":
+			l.LinkType = jirav1.LinkType_LINK_TYPE_BLOCKS
+			if incoming {
+				l.LinkType = jirav1.LinkType_LINK_TYPE_BLOCKED_BY
+			}
+		case "DUPLICATES":
+			l.LinkType = jirav1.LinkType_LINK_TYPE_DUPLICATES
+		default:
+			l.LinkType = jirav1.LinkType_LINK_TYPE_RELATES_TO
+		}
+		out = append(out, &l)
+	}
+	return out, rows.Err()
+}
+
+func (s *IssueService) CreateIssueLink(ctx context.Context, req *connect.Request[jirav1.CreateIssueLinkRequest]) (*connect.Response[jirav1.CreateIssueLinkResponse], error) {
+	m := req.Msg
+	if m.SourceIssueId == m.TargetIssueId {
+		return nil, errInvalid("cannot link an issue to itself")
+	}
+	src, err := s.getIssue(ctx, m.SourceIssueId)
+	if err != nil {
+		return nil, err
+	}
+	dst, err := s.getIssue(ctx, m.TargetIssueId)
+	if err != nil {
+		return nil, err
+	}
+	if src.ProjectId != dst.ProjectId {
+		return nil, errInvalid("linked issues must belong to the same project")
+	}
+	from, to := m.SourceIssueId, m.TargetIssueId
+	var dbType string
+	switch m.LinkType {
+	case jirav1.LinkType_LINK_TYPE_BLOCKS:
+		dbType = "BLOCKS"
+	case jirav1.LinkType_LINK_TYPE_BLOCKED_BY:
+		dbType, from, to = "BLOCKS", to, from
+	case jirav1.LinkType_LINK_TYPE_DUPLICATES:
+		dbType = "DUPLICATES"
+	case jirav1.LinkType_LINK_TYPE_RELATES_TO:
+		dbType = "RELATES_TO"
+	default:
+		return nil, errInvalid("link_type is required")
+	}
+	var dup int
+	if err := s.Store.QueryRow(ctx, `SELECT COUNT(*) FROM issue_links WHERE link_type = ? AND
+		((source_issue_id = ? AND target_issue_id = ?) OR (source_issue_id = ? AND target_issue_id = ?))`,
+		dbType, from, to, to, from).Scan(&dup); err != nil {
+		return nil, errInternal(err)
+	}
+	if dup > 0 {
+		return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("link already exists"))
+	}
+	id := uuid.NewString()
+	if _, err := s.Store.Exec(ctx, `INSERT INTO issue_links (id, source_issue_id, target_issue_id, link_type) VALUES (?, ?, ?, ?)`,
+		id, from, to, dbType); err != nil {
+		return nil, errInternal(err)
+	}
+	links, err := s.listLinks(ctx, m.SourceIssueId)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range links {
+		if l.Id == id {
+			return connect.NewResponse(&jirav1.CreateIssueLinkResponse{Link: l}), nil
+		}
+	}
+	return nil, errInternal(errors.New("created link not found"))
+}
+
+func (s *IssueService) DeleteIssueLink(ctx context.Context, req *connect.Request[jirav1.DeleteIssueLinkRequest]) (*connect.Response[jirav1.DeleteIssueLinkResponse], error) {
+	res, err := s.Store.Exec(ctx, `DELETE FROM issue_links WHERE id = ?`, req.Msg.Id)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, errNotFound("link")
+	}
+	return connect.NewResponse(&jirav1.DeleteIssueLinkResponse{}), nil
+}
