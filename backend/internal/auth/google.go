@@ -260,7 +260,11 @@ func (g *Google) upsertUser(ctx context.Context, ui *userInfo) (string, error) {
 		id, ui.Email, nameOr(ui), ui.Picture, ui.Sub, time.Now().UTC().Format(time.RFC3339))
 	if err != nil {
 		// Probably a concurrent sign-in created the row first; if so, use it.
-		if again, ferr := g.findOrLink(ctx, ui); ferr == nil && again != "" {
+		again, ferr := g.findOrLink(ctx, ui)
+		switch {
+		case errors.Is(ferr, ErrAccountConflict):
+			return "", ferr // e.g. the winner is bound to a different Google account
+		case ferr == nil && again != "":
 			return again, nil
 		}
 		return "", err
@@ -274,14 +278,19 @@ func (g *Google) findOrLink(ctx context.Context, ui *userInfo) (string, error) {
 	var id string
 	err := g.store.QueryRow(ctx, `SELECT id FROM users WHERE google_sub = ?`, ui.Sub).Scan(&id)
 	if err == nil {
-		// Same Google account: follow its current name, avatar and primary email. The email is only
-		// changed when no other user already has it (emails are unique).
-		_, err = g.store.Exec(ctx, `UPDATE users SET name = ?, avatar_url = COALESCE(NULLIF(?, ''), avatar_url) WHERE id = ?`, nameOr(ui), ui.Picture, id)
-		if err == nil {
-			_, err = g.store.Exec(ctx,
-				`UPDATE users SET email = ? WHERE id = ? AND email <> ? AND NOT EXISTS (SELECT 1 FROM users WHERE email = ? AND id <> ?)`,
-				ui.Email, id, ui.Email, ui.Email, id)
+		// Same Google account: follow its current name, avatar and primary email. If another user already
+		// holds the new email we can't follow it, and leaving the stored email stale would make the
+		// per-request allow-list check disagree with the one done here, so refuse the sign-in instead.
+		var taken int
+		if err := g.store.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE email = ? AND id <> ?`, ui.Email, id).Scan(&taken); err != nil {
+			return "", err
 		}
+		if taken > 0 {
+			return "", ErrAccountConflict
+		}
+		_, err = g.store.Exec(ctx,
+			`UPDATE users SET name = ?, avatar_url = COALESCE(NULLIF(?, ''), avatar_url), email = ? WHERE id = ?`,
+			nameOr(ui), ui.Picture, ui.Email, id)
 		return id, err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {

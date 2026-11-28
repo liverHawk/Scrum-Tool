@@ -313,3 +313,55 @@ func TestGoogleSubIsUnique(t *testing.T) {
 		}
 	}
 }
+
+// If the account's new email already belongs to another user we can't follow it; refuse rather than leave
+// a stale email that the per-request allow-list check would reject.
+func TestGoogleEmailChangeIntoTakenAddressIsRefused(t *testing.T) {
+	e := setupGoogle(t, []string{"new@gmail.com"}, map[string]any{"sub": "sub-x", "email": "new@gmail.com", "email_verified": true})
+	ctx := context.Background()
+	for _, q := range []string{
+		`INSERT INTO users (id, email, google_sub, name, created_at) VALUES ('u1', 'old@gmail.com', 'sub-x', 'X', 'x')`,
+		`INSERT INTO users (id, email, name, created_at) VALUES ('u2', 'new@gmail.com', 'Y', 'x')`,
+	} {
+		if _, err := e.store.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if loc := e.callback(t, "code=c&state="+url.QueryEscape(e.start(t))).Header.Get("Location"); loc != "/login?error=conflict" {
+		t.Fatalf("want error=conflict, got %q", loc)
+	}
+}
+
+// Duplicate google_sub rows from before the unique index must not stop the migration from applying.
+func TestMigrationDedupesGoogleSub(t *testing.T) {
+	ctx := context.Background()
+	path := "file:" + t.TempDir() + "/m.db"
+	store, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a pre-003 database: drop the index, add duplicates, forget the migration, reopen.
+	for _, q := range []string{
+		`DROP INDEX idx_users_google_sub`,
+		`INSERT INTO users (id, email, google_sub, name, created_at) VALUES ('a', 'a@x', 'dup', 'n', '2024-01-01')`,
+		`INSERT INTO users (id, email, google_sub, name, created_at) VALUES ('b', 'b@x', 'dup', 'n', '2024-02-01')`,
+		`DELETE FROM schema_migrations WHERE version LIKE '003%'`,
+	} {
+		if _, err := store.DB.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	store.Close()
+
+	store, err = db.Open(path)
+	if err != nil {
+		t.Fatalf("migration must cope with duplicates: %v", err)
+	}
+	defer store.Close()
+	var kept, cleared string
+	_ = store.QueryRow(ctx, `SELECT google_sub FROM users WHERE id = 'a'`).Scan(&kept)
+	_ = store.QueryRow(ctx, `SELECT google_sub FROM users WHERE id = 'b'`).Scan(&cleared)
+	if kept != "dup" || cleared != "" {
+		t.Fatalf("oldest row keeps google_sub, the rest are cleared: kept=%q cleared=%q", kept, cleared)
+	}
+}
