@@ -1,0 +1,46 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+A personal Scrum-oriented Jira clone: Go + ConnectRPC backend, Angular (standalone + Signals, Material 3) frontend, SQLite locally and PostgreSQL (Cloud SQL) in the cloud. `implementation_plan.md` (Japanese) is the full design: services, schema, frontend feature modules, Cloud Run packaging, verification plan. Check it before building a new area. Status: the Go backend is implemented (all 7 services, session auth, optional Gemini) and covered by tests. The Angular UI is implemented too (login, board, backlog, issue dialog, roadmap, reports, retro, settings) and was smoke-tested in a browser. Not done yet: Google OAuth handlers (`/auth/google/*`), the Dockerfile/README, and frontend tests beyond `rank.spec.ts`.
+
+## Commands
+
+All from the repo root via `Makefile`:
+
+- `make proto` — regenerate Go (`backend/gen/`) and TypeScript (`frontend/src/gen/`) code from `proto/jira/v1/jira.proto`. Needs `protoc`, `protoc-gen-go`, `protoc-gen-connect-go` on PATH. `protoc-gen-es` comes from `frontend/node_modules`, so run `npm install` in `frontend/` first.
+- `make dev-backend` — `cd backend && go run ./cmd/server`
+- `make dev-frontend` — `cd frontend && npm start` (`ng serve`, port 4200)
+- `make test` — `go test -v ./...` in `backend/`, then `npm run build` in `frontend/`. The build is the only frontend check in this target.
+
+Single Go test: `cd backend && go test -v -run TestScrumFlow ./internal/service/`
+Frontend unit tests (vitest via Angular): `cd frontend && npm test`
+
+## Architecture
+
+- **Proto is the single source of truth.** `proto/jira/v1/jira.proto` defines the services (Auth, Project, Issue, Sprint, Report, Retro, Ai). Never hand-edit `backend/gen/` or `frontend/src/gen/`. Edit the proto and run `make proto`. The generated code is checked in.
+- **DB layer (`backend/internal/db/`)** wraps `database/sql` in a `Store` that supports two dialects, chosen by the `DATABASE_URL` scheme (`postgres://` → pgx, anything else → pure-Go `modernc.org/sqlite`, default `file:jira.db`).
+  - Write SQL with `?` placeholders only. `Store.Exec/Query/QueryRow` and `Tx` methods call `Rebind` to convert to `$1…` for Postgres. Always go through these wrappers, not `Store.DB` directly. The exception is migrations, which run raw.
+  - Keep SQL portable across SQLite and Postgres, since a `DATABASE_URL` switch is the migration path.
+  - Migrations are embedded `migrations/*.sql` files. `Open` applies them in filename order and tracks them in `schema_migrations`. Add new ones as `002_*.sql` and so on. Never edit an applied one.
+  - `seed.go` (`SeedIfEmpty`) loads demo scrum data into an empty DB.
+- **Backend** module is `jira/backend`. `cmd/server/main.go` reads env vars (`PORT`, `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `CORS_ORIGINS`, `STATIC_DIR` for serving the built Angular app, `COOKIE_SECURE`, `SEED_DEMO`), and serves h2c plus CORS. `service.NewMux` mounts every service behind the auth interceptor in `internal/auth`; reuse it in tests. Demo login: `demo@example.com` / `password123`.
+  - **Auth**: the interceptor accepts a `jira_session` cookie or `Authorization: Bearer`, and rejects everything except `Register`, `Login` and `GetAuthConfig` (see `publicProcedures`). Handlers get the user from `auth.MustUser(ctx)`. A new RPC is authenticated by default.
+  - **`issue_history` is load-bearing**: burndown (`service/burndown.go`) replays history rows with `field` in `sprint_id`, `status_id`, `story_points`, storing IDs for the first two. Anything that changes an issue's sprint, status or points must call `recordHistory` in the same transaction, or reports go wrong. Seed data follows this format.
+  - **Links**: the DB stores only `BLOCKS`/`RELATES_TO`/`DUPLICATES` from source to target. `BLOCKED_BY` is stored by swapping the endpoints and derived on read in `listLinks`.
+  - `BurndownPoint.actual_remaining < 0` means the day has not happened yet. Map it to `null` in the chart.
+  - Gemini (`service/gemini.go`, `ai_service.go`) is enabled only when `GEMINI_API_KEY` is set. Without it AI RPCs return `FailedPrecondition` and the rest of the app still works.
+  - Tests: `internal/service/integration_test.go` drives the real RPCs over `httptest` against an in-memory seeded DB.
+- **Frontend** (`frontend/src/app`): standalone components, signals, lazy routes. `core/` holds `Rpc` (all ConnectRPC clients), `AuthStore` (+ `authGuard`), `ProjectStore` (current project, statuses, labels, sprints, users), `rank.ts` (drag-and-drop rank math). `features/<screen>/` holds one screen each. Issue dialogs open through `IssueDialogs`.
+  - **Same-origin API**: `Rpc` uses `window.location.origin`. In dev, `proxy.conf.json` forwards the `/jira.v1.` prefix to `localhost:8080`, so the session cookie never crosses origins. Run the backend (`make dev-backend`) before `make dev-frontend`. Production serves the built app from the Go server via `STATIC_DIR`.
+  - **Angular gotcha**: `inject()` only works before the first `await`. Guards must grab `Router`/stores first (this bit `authGuard` once).
+  - **Theming**: Material 3 tokens use `light-dark()`, so charts resolve colors through a probe element (`reports.ts`). Reading the custom property directly gives an unparseable string.
+  - Drag and drop is optimistic: the local signal updates first and rolls back if `moveIssue` fails. CDK needs real pointer movement, so browser automation must move the mouse in steps.
+  - Markdown from users always goes through `core/markdown.ts` (`marked` + `dompurify`).
+
+## Workflow notes
+
+- `AGENTS.md` (in the parent directory `~/`) describes Kiro-style spec-driven development (`.kiro/specs`, `.kiro/steering`). Neither directory exists in this repo yet.
+- `*.db` files, `node_modules`, and `dist/` are gitignored, so local SQLite data is never committed.
