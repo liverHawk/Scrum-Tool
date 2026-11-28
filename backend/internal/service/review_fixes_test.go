@@ -494,3 +494,45 @@ func TestConcurrentHierarchyEdits(t *testing.T) {
 		}
 	}
 }
+
+// Rows written before the one-level rule (a Task with a parent, a sub-task under a sub-task) must stay
+// editable: changing their epic must not trip the parent rule, and a type change repairs the parent.
+func TestLegacyHierarchyStaysEditable(t *testing.T) {
+	e := setup(t)
+	issues := jirav1connect.NewIssueServiceClient(e.authed(), e.url)
+	projects := jirav1connect.NewProjectServiceClient(e.authed(), e.url)
+	pl, _ := projects.ListProjects(e.ctx, connect.NewRequest(&jirav1.ListProjectsRequest{}))
+	pid := pl.Msg.Projects[0].Id
+	mk := func(title string, typ jirav1.IssueType, parent string) string {
+		r, err := issues.CreateIssue(e.ctx, connect.NewRequest(&jirav1.CreateIssueRequest{ProjectId: pid, Title: title, Type: typ, ParentId: parent}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Msg.Issue.Id
+	}
+	epic := mk("epic", jirav1.IssueType_ISSUE_TYPE_EPIC, "")
+	story := mk("story", jirav1.IssueType_ISSUE_TYPE_STORY, "")
+	legacyTask := mk("legacy task", jirav1.IssueType_ISSUE_TYPE_TASK, "")
+	sub := mk("sub", jirav1.IssueType_ISSUE_TYPE_SUBTASK, story)
+	nested := mk("nested", jirav1.IssueType_ISSUE_TYPE_SUBTASK, story)
+	// Write the shapes the old code allowed directly.
+	if _, err := e.store.Exec(e.ctx, `UPDATE issues SET parent_id = ? WHERE id = ?`, story, legacyTask); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.Exec(e.ctx, `UPDATE issues SET parent_id = ? WHERE id = ?`, sub, nested); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{legacyTask, nested} {
+		if _, err := issues.UpdateIssue(e.ctx, connect.NewRequest(&jirav1.UpdateIssueRequest{Id: id, EpicId: &epic})); err != nil {
+			t.Fatalf("set epic on legacy row: %v", err)
+		}
+	}
+	bug := jirav1.IssueType_ISSUE_TYPE_BUG
+	got, err := issues.UpdateIssue(e.ctx, connect.NewRequest(&jirav1.UpdateIssueRequest{Id: legacyTask, Type: &bug}))
+	if err != nil {
+		t.Fatalf("retype legacy task: %v", err)
+	}
+	if got.Msg.Issue.ParentId != "" {
+		t.Fatal("a type change should drop the parent a non-subtask still had")
+	}
+}

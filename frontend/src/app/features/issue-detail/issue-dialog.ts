@@ -1,4 +1,5 @@
 import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { FormsModule } from '@angular/forms';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
@@ -132,10 +133,11 @@ const LINK_LABEL: Record<number, string> = {
             </div>
           }
 
-          @if (d.issue!.type !== epicType && d.issue!.type !== subtaskType) {
+          <!-- Epics and sub-tasks can't take sub-tasks, but older data may still have some: list those, offer no adding. -->
+          @if (canHaveSubtasks() || d.subtasks.length) {
           <h3>{{ 'Subtasks' | t }} @if (d.subtasks.length) { <span class="chip">{{ '{done}/{total} done' | t: { done: doneCount(), total: d.subtasks.length } }}</span> }
             <span class="grow"></span>
-            <button class="ai" (click)="breakdown()" [disabled]="aiBusy()"><mat-icon>auto_awesome</mat-icon>{{ 'Break down with AI' | t }}</button>
+            @if (canHaveSubtasks()) { <button class="ai" (click)="breakdown()" [disabled]="aiBusy()"><mat-icon>auto_awesome</mat-icon>{{ 'Break down with AI' | t }}</button> }
           </h3>
           @for (s of d.subtasks; track s.id) {
             <div class="box sub" [class.done]="isDone(s)">
@@ -143,10 +145,12 @@ const LINK_LABEL: Record<number, string> = {
               <span class="t">{{ s.title }}</span>
             </div>
           }
+          @if (canHaveSubtasks()) {
           <div class="add">
             <input [placeholder]="'Add a subtask' | t" [attr.aria-label]="'New subtask' | t" [(ngModel)]="newSubtask" (keydown.enter)="addSubtask(newSubtask)" />
             <button class="btn tonal" (click)="addSubtask(newSubtask)" [disabled]="!newSubtask.trim()">{{ 'Add' | t }}</button>
           </div>
+          }
           @if (suggestions().length) {
             <div class="suggest">
               <div class="lbl"><mat-icon>auto_awesome</mat-icon>{{ 'AI subtask suggestions' | t }}</div>
@@ -287,6 +291,11 @@ export class IssueDialog {
   protected readonly fib = FIBONACCI;
   protected readonly epicType = IssueType.EPIC;
   protected readonly subtaskType = IssueType.SUBTASK;
+  /** Only Stories, Tasks and Bugs take sub-tasks (the server enforces a one-level tree). */
+  protected readonly canHaveSubtasks = computed(() => {
+    const t = this.data()?.issue?.type;
+    return t !== undefined && t !== IssueType.EPIC && t !== IssueType.SUBTASK;
+  });
   protected readonly linkLabel = LINK_LABEL;
   protected readonly linkTypes = [LinkType.BLOCKS, LinkType.BLOCKED_BY, LinkType.RELATES_TO, LinkType.DUPLICATES];
 
@@ -482,7 +491,12 @@ export class IssueDialog {
   protected removeComment(c: Comment): Promise<void> {
     // Drop it locally first: if it sits in an older page that the reload keeps, the reload won't remove it.
     return this.run(async () => {
-      await this.rpc.issue.deleteComment({ id: c.id });
+      try {
+        await this.rpc.issue.deleteComment({ id: c.id });
+      } catch (e) {
+        // Already deleted by someone else (it was still shown from an older page): just drop it.
+        if (!(e instanceof ConnectError && e.code === Code.NotFound)) throw e;
+      }
       const d = this.data();
       if (d) this.data.set({ ...d, comments: d.comments.filter((x) => x.id !== c.id) });
     });

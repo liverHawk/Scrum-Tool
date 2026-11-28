@@ -446,16 +446,23 @@ func validateRefs(ctx context.Context, s querier, projectID, statusID, sprintID,
 
 // checkHierarchy enforces a one-level tree on an issue's final type/parent/epic: only sub-tasks have a
 // parent, that parent is a Story/Task/Bug, and an Epic belongs to no epic. With a single level, parent
-// cycles cannot form. id is empty for a new issue (it has no children yet).
+// cycles cannot form. id is empty for a new issue (it has no children yet). An update checks only the
+// rules its changes touch (checkTree / checkEpic), so rows written before these rules existed can still
+// be edited in other ways.
 func checkHierarchy(ctx context.Context, s querier, id, typ, parentID, epicID string) error {
+	if err := checkTree(ctx, s, id, typ, parentID); err != nil {
+		return err
+	}
+	return checkEpic(ctx, s, id, typ, epicID, true)
+}
+
+// checkTree covers type and parent: run it when either changes.
+func checkTree(ctx context.Context, s querier, id, typ, parentID string) error {
 	if typ == "SUBTASK" && parentID == "" {
 		return errInvalid("a subtask requires parent_id")
 	}
 	if typ != "SUBTASK" && parentID != "" {
 		return errInvalid("only a subtask can have a parent")
-	}
-	if typ == "EPIC" && epicID != "" {
-		return errInvalid("an epic cannot belong to another epic")
 	}
 	if parentID != "" {
 		var pt string
@@ -469,26 +476,27 @@ func checkHierarchy(ctx context.Context, s querier, id, typ, parentID, epicID st
 			return errInvalid("a subtask's parent must be a story, task or bug")
 		}
 	}
-	if id == "" {
-		return nil
-	}
-	count := func(q string) (int, error) {
+	if id != "" && (typ == "SUBTASK" || typ == "EPIC") {
 		var n int
-		err := s.QueryRow(ctx, q, id).Scan(&n)
-		return n, err
-	}
-	if typ == "SUBTASK" || typ == "EPIC" {
-		n, err := count(`SELECT COUNT(*) FROM issues WHERE parent_id = ?`)
-		if err != nil {
+		if err := s.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE parent_id = ?`, id).Scan(&n); err != nil {
 			return errInternal(err)
 		}
 		if n > 0 {
 			return errInvalid("an issue with subtasks cannot become an epic or a subtask")
 		}
 	}
-	if typ != "EPIC" {
-		n, err := count(`SELECT COUNT(*) FROM issues WHERE epic_id = ?`)
-		if err != nil {
+	return nil
+}
+
+// checkEpic covers type and epic: run it when either changes. typeChanged says whether the type is
+// changing, since only then can issues pointing at this one as their epic be orphaned.
+func checkEpic(ctx context.Context, s querier, id, typ, epicID string, typeChanged bool) error {
+	if typ == "EPIC" && epicID != "" {
+		return errInvalid("an epic cannot belong to another epic")
+	}
+	if id != "" && typeChanged && typ != "EPIC" {
+		var n int
+		if err := s.QueryRow(ctx, `SELECT COUNT(*) FROM issues WHERE epic_id = ?`, id).Scan(&n); err != nil {
 			return errInternal(err)
 		}
 		if n > 0 {
@@ -660,11 +668,12 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 		return nil, err
 	}
 
-	// A type change detaches what the new type cannot hold, unless the request sets it explicitly:
-	// leaving Sub-task drops the parent, becoming an Epic drops the epic.
+	// A type change detaches what the new type cannot hold, unless the request sets it explicitly: any
+	// type but Sub-task drops the parent (which also repairs older rows, e.g. a Task left with a parent),
+	// and becoming an Epic drops the epic.
 	if m.Type != nil && *m.Type != cur.Type {
 		empty := ""
-		if cur.Type == jirav1.IssueType_ISSUE_TYPE_SUBTASK && m.ParentId == nil && cur.ParentId != "" {
+		if *m.Type != jirav1.IssueType_ISSUE_TYPE_SUBTASK && m.ParentId == nil && cur.ParentId != "" {
 			m.ParentId = &empty
 		}
 		if *m.Type == jirav1.IssueType_ISSUE_TYPE_EPIC && m.EpicId == nil && cur.EpicId != "" {
@@ -732,18 +741,24 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 	for _, c := range changes {
 		changed[c.field] = true
 	}
-	if changed["type"] || changed["parent_id"] || changed["epic_id"] {
-		typ, parent, epic := issueTypeToDB(cur.Type), cur.ParentId, cur.EpicId
-		if m.Type != nil {
-			typ = issueTypeToDB(*m.Type)
+	typ, parent, epic := issueTypeToDB(cur.Type), cur.ParentId, cur.EpicId
+	if m.Type != nil {
+		typ = issueTypeToDB(*m.Type)
+	}
+	if m.ParentId != nil {
+		parent = *m.ParentId
+	}
+	if m.EpicId != nil {
+		epic = *m.EpicId
+	}
+	// Only the rules a change touches, so an older row that breaks an unrelated rule stays editable.
+	if changed["type"] || changed["parent_id"] {
+		if err := checkTree(ctx, tx, m.Id, typ, parent); err != nil {
+			return nil, err
 		}
-		if m.ParentId != nil {
-			parent = *m.ParentId
-		}
-		if m.EpicId != nil {
-			epic = *m.EpicId
-		}
-		if err := checkHierarchy(ctx, tx, m.Id, typ, parent, epic); err != nil {
+	}
+	if changed["type"] || changed["epic_id"] {
+		if err := checkEpic(ctx, tx, m.Id, typ, epic, changed["type"]); err != nil {
 			return nil, err
 		}
 	}
