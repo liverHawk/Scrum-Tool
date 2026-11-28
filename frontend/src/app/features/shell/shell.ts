@@ -13,6 +13,7 @@ const NAV = [
   { path: 'roadmap', label: 'Roadmap', icon: 'timeline' },
   { path: 'reports', label: 'Reports', icon: 'insights' },
   { path: 'retro', label: 'Retrospective', icon: 'forum' },
+  { path: 'guide', label: 'Scrum guide', icon: 'school' },
   { path: 'settings', label: 'Settings', icon: 'settings' },
 ];
 
@@ -108,10 +109,7 @@ const THEMES: { mode: ThemeMode; label: string; icon: string }[] = [
         }
       </nav>
       <main>
-        @if (projects.current()) { <router-outlet /> }
-        @else if (!projects.loading()) {
-          <div class="page"><p class="muted">{{ 'No projects yet. Create one under Settings.' | t }}</p></div>
-        }
+        <router-outlet />
       </main>
     </div>
   `,
