@@ -248,7 +248,7 @@ func (g *Google) upsertUser(ctx context.Context, ui *userInfo) (string, error) {
 	var id string
 	err := g.store.QueryRow(ctx, `SELECT id FROM users WHERE google_sub = ?`, ui.Sub).Scan(&id)
 	if err == nil {
-		_, err = g.store.Exec(ctx, `UPDATE users SET name = ?, avatar_url = ? WHERE id = ?`, nameOr(ui), ui.Picture, id)
+		_, err = g.store.Exec(ctx, `UPDATE users SET name = ?, avatar_url = COALESCE(NULLIF(?, ''), avatar_url) WHERE id = ?`, nameOr(ui), ui.Picture, id)
 		return id, err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -284,7 +284,7 @@ func (g *Google) linkExisting(ctx context.Context, id string, ui *userInfo) erro
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(ctx, `UPDATE users SET google_sub = ?, name = ?, avatar_url = ?, password_hash = '' WHERE id = ?`, ui.Sub, nameOr(ui), ui.Picture, id); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE users SET google_sub = ?, name = ?, avatar_url = COALESCE(NULLIF(?, ''), avatar_url), password_hash = '' WHERE id = ?`, ui.Sub, nameOr(ui), ui.Picture, id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = ?`, id); err != nil {

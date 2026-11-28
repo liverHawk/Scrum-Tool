@@ -8,6 +8,7 @@ import { Rpc } from '../../core/rpc.service';
 const ERRORS: Record<string, string> = {
   not_allowed: 'This Google account is not allowed to use this workspace.',
   unverified: 'Your Google account email is not verified.',
+  conflict: 'This email is already linked to a different Google account.',
   denied: 'Sign-in was cancelled.',
   state: 'The sign-in session expired. Please try again.',
   exchange: 'Google sign-in failed. Please try again.',
