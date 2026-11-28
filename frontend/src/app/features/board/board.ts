@@ -3,6 +3,7 @@ import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { Issue, IssuePriority, IssueType } from '../../../gen/jira/v1/jira_pb';
+import { semanticMatches } from '../../core/semantic-search';
 import { ProjectStore } from '../../core/project.store';
 import { rankAt } from '../../core/rank';
 import { Rpc, errorMessage } from '../../core/rpc.service';
@@ -135,33 +136,9 @@ export class Board {
     return map;
   });
 
-  /** Issue ids the semantic index matched for the current search text (empty when search is off). */
-  private readonly semanticIds = signal<Set<string>>(new Set());
-  private searchEnabled: boolean | null = null;
-  private semTimer?: ReturnType<typeof setTimeout>;
-  private semSeq = 0;
-
-  private scheduleSemantic(q: string, projectId: string | undefined): void {
-    clearTimeout(this.semTimer);
-    const seq = ++this.semSeq;
-    if (!q || !projectId) {
-      this.semanticIds.set(new Set());
-      return;
-    }
-    this.semTimer = setTimeout(async () => {
-      try {
-        this.searchEnabled ??= (await this.rpc.ai.getAiStatus({})).searchEnabled;
-        if (!this.searchEnabled) return;
-        const res = await this.rpc.issue.searchIssues({ projectId, query: q });
-        if (seq === this.semSeq) this.semanticIds.set(new Set(res.issues.map((i) => i.id)));
-      } catch {
-        // Semantic search is a bonus on top of the plain filter; ignore failures.
-      }
-    }, 400);
-  }
+  private readonly semanticIds = semanticMatches(() => this.search());
 
   constructor() {
-    effect(() => this.scheduleSemantic(this.search().trim(), this.store.current()?.id));
     effect(() => {
       const s = this.sprint();
       const p = this.store.current();
