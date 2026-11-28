@@ -5,6 +5,7 @@ import { RetroCategory, RetroItem, SprintStatus } from '../../../gen/jira/v1/jir
 import { renderMarkdown } from '../../core/markdown';
 import { ProjectStore } from '../../core/project.store';
 import { Rpc, errorMessage } from '../../core/rpc.service';
+import { TPipe } from '../../core/i18n';
 
 const COLUMNS = [
   { cat: RetroCategory.KEEP, title: 'Keep', icon: 'thumb_up', color: '#16a34a' },
@@ -14,11 +15,11 @@ const COLUMNS = [
 
 @Component({
   selector: 'app-retro',
-  imports: [FormsModule, MatIconModule],
+  imports: [FormsModule, MatIconModule, TPipe],
   styles: `
     .head { display: flex; align-items: flex-start; gap: 12px; }
     .head > div:first-child { flex: 1; }
-    .head .sel { width: 160px; }
+    .head .sel { width: 190px; }
     .head .sel select { height: 40px; }
     .head .sel mat-icon { top: 11px; }
     .cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; margin-bottom: 20px; }
@@ -48,24 +49,24 @@ const COLUMNS = [
     <div class="page">
       <div class="head">
         <div class="page-head">
-          <h1>Retrospective</h1>
-          <p class="muted">Capture what worked, what slowed the sprint down, and concrete experiments to try next.</p>
+          <h1>{{ 'Retrospective' | t }}</h1>
+          <p class="muted">{{ 'Capture what worked, what slowed the sprint down, and concrete experiments to try next.' | t }}</p>
         </div>
         @if (sprints().length) {
-          <label class="sel"><select aria-label="Sprint" [ngModel]="sprintId()" (ngModelChange)="sprintId.set($event)">
-            @for (s of sprints(); track s.id) { <option [ngValue]="s.id">{{ s.name }}{{ s.status === active ? ' (Active)' : '' }}</option> }
+          <label class="sel"><select [attr.aria-label]="'Sprint' | t" [ngModel]="sprintId()" (ngModelChange)="sprintId.set($event)">
+            @for (s of sprints(); track s.id) { <option [ngValue]="s.id">{{ s.name }}{{ s.status === active ? ' (' + ('Active' | t) + ')' : '' }}</option> }
           </select><mat-icon>expand_more</mat-icon></label>
         }
-        <button class="btn" (click)="summarize()" [disabled]="busy() || !items().length"><mat-icon>auto_awesome</mat-icon>Summarize with AI</button>
+        <button class="btn" (click)="summarize()" [disabled]="busy() || !items().length"><mat-icon>auto_awesome</mat-icon>{{ 'Summarize with AI' | t }}</button>
       </div>
       @if (error()) { <p class="error-text" role="alert">{{ error() }}</p> }
-      @if (!sprints().length) { <p class="muted">Start a sprint to hold a retrospective.</p> }
+      @if (!sprints().length) { <p class="muted">{{ 'Start a sprint to hold a retrospective.' | t }}</p> }
       @else {
         <div class="cols">
           @for (c of columns; track c.cat) {
             <section class="col" [attr.aria-label]="c.title">
               <header>
-                <mat-icon [style.color]="c.color">{{ c.icon }}</mat-icon><h2>{{ c.title }}</h2>
+                <mat-icon [style.color]="c.color">{{ c.icon }}</mat-icon><h2>{{ c.title | t }}</h2>
                 <span class="count">{{ byCategory().get(c.cat)?.length ?? 0 }}</span>
               </header>
               @for (i of byCategory().get(c.cat) ?? []; track i.id) {
@@ -73,25 +74,25 @@ const COLUMNS = [
                   <p>{{ i.content }}</p>
                   <footer>
                     <span class="muted" style="flex:1">{{ i.authorName }}</span>
-                    <button class="icon-btn" (click)="vote(i, 1)" aria-label="Vote up"><mat-icon>arrow_upward</mat-icon></button>
+                    <button class="icon-btn" (click)="vote(i, 1)" [attr.aria-label]="'Vote up' | t"><mat-icon>arrow_upward</mat-icon></button>
                     <span class="n">{{ i.votes }}</span>
-                    <button class="icon-btn" (click)="vote(i, -1)" aria-label="Vote down"><mat-icon>arrow_downward</mat-icon></button>
-                    <button class="icon-btn" (click)="remove(i)" aria-label="Delete item"><mat-icon>delete_outline</mat-icon></button>
+                    <button class="icon-btn" (click)="vote(i, -1)" [attr.aria-label]="'Vote down' | t"><mat-icon>arrow_downward</mat-icon></button>
+                    <button class="icon-btn" (click)="remove(i)" [attr.aria-label]="'Delete item' | t"><mat-icon>delete_outline</mat-icon></button>
                   </footer>
                 </div>
               }
               <div class="add">
-                <input class="input" [placeholder]="'Add to ' + c.title + '…'" [attr.aria-label]="'Add to ' + c.title" [(ngModel)]="drafts[c.cat]" (keydown.enter)="add(c.cat)" />
-                <button class="btn tonal" (click)="add(c.cat)" [disabled]="!drafts[c.cat]?.trim()">Add</button>
+                <input class="input" [placeholder]="'Add to {name}…' | t: { name: (c.title | t) }" [attr.aria-label]="'Add to {name}' | t: { name: (c.title | t) }" [(ngModel)]="drafts[c.cat]" (keydown.enter)="add(c.cat)" />
+                <button class="btn tonal" (click)="add(c.cat)" [disabled]="!drafts[c.cat]?.trim()">{{ 'Add' | t }}</button>
               </div>
             </section>
           }
         </div>
         @if (summary(); as s) {
-          <section class="box ai-box" aria-label="AI summary">
-            <h2><mat-icon>auto_awesome</mat-icon>AI summary</h2>
+          <section class="box ai-box" [attr.aria-label]="'AI summary' | t">
+            <h2><mat-icon>auto_awesome</mat-icon>{{ 'AI summary' | t }}</h2>
             <div class="sum" [innerHTML]="html()"></div>
-            @if (s.actionItems.length) { <h3>Action items</h3><ul>@for (a of s.actionItems; track a) { <li>{{ a }}</li> }</ul> }
+            @if (s.actionItems.length) { <h3>{{ 'Action items' | t }}</h3><ul>@for (a of s.actionItems; track a) { <li>{{ a }}</li> }</ul> }
           </section>
         }
       }

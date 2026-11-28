@@ -10,12 +10,13 @@ import { Rpc, errorMessage } from '../../core/rpc.service';
 import { IssueCard } from '../issue-detail/issue-card';
 import { IssueDialogs } from '../issue-detail/issue-dialogs';
 import { SprintDialog, SprintDialogData } from './sprint-dialog';
+import { I18n, TPipe } from '../../core/i18n';
 
 const BACKLOG = 'backlog';
 
 @Component({
   selector: 'app-backlog',
-  imports: [DragDropModule, FormsModule, IssueCard, MatIconModule],
+  imports: [DragDropModule, FormsModule, IssueCard, MatIconModule, TPipe],
   styles: `
     .head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 24px; }
     .head h1 { margin: 0; font: 600 24px/32px Roboto, sans-serif; }
@@ -60,18 +61,18 @@ const BACKLOG = 'backlog';
     <div class="page">
       <div class="head">
         <div>
-          <h1>Backlog</h1>
-          <p class="muted">Plan upcoming sprints and prioritize issues across epics.</p>
+          <h1>{{ 'Backlog' | t }}</h1>
+          <p class="muted">{{ 'Plan upcoming sprints and prioritize issues across epics.' | t }}</p>
         </div>
         <span class="spacer"></span>
-        <button class="btn" (click)="sprintDialog({ mode: 'create' })"><mat-icon>add</mat-icon>Create sprint</button>
+        <button class="btn" (click)="sprintDialog({ mode: 'create' })"><mat-icon>add</mat-icon>{{ 'Create sprint' | t }}</button>
       </div>
       @if (error()) { <p class="error-text" role="alert">{{ error() }}</p> }
       <div class="layout" cdkDropListGroup>
-        <aside class="box" aria-label="Epics">
-          <header><h2>Epics</h2><span class="total">{{ epics().length }}</span></header>
+        <aside class="box" [attr.aria-label]="'Epics' | t">
+          <header><h2>{{ 'Epics' | t }}</h2><span class="total">{{ epics().length }}</span></header>
           <button class="epic-item" [class.on]="!epic()" (click)="epic.set('')">
-            <span class="name">All issues</span><span class="n">{{ epicCount('') }}</span>
+            <span class="name">{{ 'All issues' | t }}</span><span class="n">{{ epicCount('') }}</span>
           </button>
           @for (e of epics(); track e.id) {
             <button class="epic-item" [class.on]="epic() === e.id" (click)="epic.set(e.id)">
@@ -84,17 +85,17 @@ const BACKLOG = 'backlog';
             <section class="panel box" [attr.aria-label]="s.name">
               <header>
                 <h2>{{ s.name }}</h2>
-                <span class="chip" [class.active]="s.status === active">{{ s.status === active ? 'Active' : 'Planned' }}</span>
+                <span class="chip" [class.active]="s.status === active">{{ (s.status === active ? 'Active' : 'Planned') | t }}</span>
                 @if (s.startDate) { <span class="dates muted">{{ fmt(s.startDate) }} – {{ fmt(s.endDate) }}</span> }
-                <span class="chip pts" title="Story points">{{ points(s.id) }} pts</span>
+                <span class="chip pts" [attr.title]="'Story points' | t">{{ '{n} pts' | t: { n: points(s.id) } }}</span>
                 <span class="spacer"></span>
                 @if (s.status === active) {
-                  <button class="btn outline sm" (click)="complete(s)">Complete sprint</button>
+                  <button class="btn outline sm" (click)="complete(s)">{{ 'Complete sprint' | t }}</button>
                 } @else {
                   <button class="btn tonal sm" (click)="sprintDialog({ mode: 'start', sprint: s })" [disabled]="!!store.activeSprint()"
-                          [title]="store.activeSprint() ? 'Complete the active sprint first' : ''">Start sprint</button>
-                  <button class="icon-btn" (click)="sprintDialog({ mode: 'edit', sprint: s })" aria-label="Edit sprint"><mat-icon>edit</mat-icon></button>
-                  <button class="icon-btn" (click)="deleteSprint(s)" aria-label="Delete sprint"><mat-icon>delete</mat-icon></button>
+                          [title]="store.activeSprint() ? ('Complete the active sprint first' | t) : ''">{{ 'Start sprint' | t }}</button>
+                  <button class="icon-btn" (click)="sprintDialog({ mode: 'edit', sprint: s })" [attr.aria-label]="'Edit sprint' | t"><mat-icon>edit</mat-icon></button>
+                  <button class="icon-btn" (click)="deleteSprint(s)" [attr.aria-label]="'Delete sprint' | t"><mat-icon>delete</mat-icon></button>
                 }
               </header>
               @if (s.goal) { <p class="goal muted">{{ s.goal }}</p> }
@@ -103,23 +104,23 @@ const BACKLOG = 'backlog';
                   <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" (click)="open(i)" (keydown.enter)="open(i)">
                     <div *cdkDragPlaceholder class="drop-zone"></div>
                   </app-issue-card>
-                } @empty { <p class="empty muted">Drag issues here to plan this sprint.</p> }
+                } @empty { <p class="empty muted">{{ 'Drag issues here to plan this sprint.' | t }}</p> }
               </div>
             </section>
           }
-          <section class="panel box" aria-label="Backlog">
-            <header><h2>Backlog</h2><span class="chip pts">{{ points(backlogId) }} pts</span></header>
+          <section class="panel box" [attr.aria-label]="'Backlog' | t">
+            <header><h2>{{ 'Backlog' | t }}</h2><span class="chip pts">{{ '{n} pts' | t: { n: points(backlogId) } }}</span></header>
             <div class="list" cdkDropList [id]="backlogId" [cdkDropListData]="backlogId" (cdkDropListDropped)="drop($event)">
               @for (i of lists().get(backlogId) ?? []; track i.id) {
                 <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" (click)="open(i)" (keydown.enter)="open(i)">
                   <div *cdkDragPlaceholder class="drop-zone"></div>
                 </app-issue-card>
-              } @empty { <p class="empty muted">The backlog is empty.</p> }
+              } @empty { <p class="empty muted">{{ 'The backlog is empty.' | t }}</p> }
             </div>
             <div class="quick">
-              <input placeholder="What needs to be done?" aria-label="New issue title" [(ngModel)]="quickTitle" (keydown.enter)="quickCreate()" />
-              <button class="btn" (click)="quickCreate()" [disabled]="!quickTitle.trim()">Create</button>
-              <button class="btn outline" (click)="createFull()">More…</button>
+              <input [placeholder]="'What needs to be done?' | t" [attr.aria-label]="'New issue title' | t" [(ngModel)]="quickTitle" (keydown.enter)="quickCreate()" />
+              <button class="btn" (click)="quickCreate()" [disabled]="!quickTitle.trim()">{{ 'Create' | t }}</button>
+              <button class="btn outline" (click)="createFull()">{{ 'More…' | t }}</button>
             </div>
           </section>
         </main>
@@ -132,6 +133,7 @@ export class Backlog {
   private readonly rpc = inject(Rpc);
   private readonly dialogs = inject(IssueDialogs);
   private readonly matDialog = inject(MatDialog);
+  private readonly i18n = inject(I18n);
 
   protected readonly backlogId = BACKLOG;
   protected readonly active = SprintStatus.ACTIVE;
@@ -188,8 +190,7 @@ export class Backlog {
   }
 
   protected fmt(date: string): string {
-    const d = new Date(`${date}T00:00:00`);
-    return isNaN(d.getTime()) ? date : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return this.i18n.shortDate(date);
   }
 
   protected points(key: string): number {
@@ -250,7 +251,7 @@ export class Backlog {
   }
 
   protected async deleteSprint(s: Sprint): Promise<void> {
-    if (!confirm(`Delete "${s.name}"? Its issues return to the backlog.`)) return;
+    if (!confirm(this.i18n.t('Delete "{name}"? Its issues return to the backlog.', { name: s.name }))) return;
     try {
       await this.rpc.sprint.deleteSprint({ id: s.id });
       await this.store.refresh();

@@ -61,7 +61,7 @@ body {
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 20px; border-radius: 8px; cursor: pointer;
   border: 1px solid transparent; background: var(--mat-sys-primary); color: var(--mat-sys-on-primary);
-  font: 500 14px/20px Roboto, sans-serif; letter-spacing: .1px; box-sizing: border-box;
+  font: 500 14px/20px Roboto, sans-serif; letter-spacing: .1px; box-sizing: border-box; white-space: nowrap;
   mat-icon { font-size: 18px; width: 18px; height: 18px; }
   &.outline { background: var(--mat-sys-surface-container-lowest); color: var(--mat-sys-on-surface); border-color: var(--mat-sys-outline-variant); }
   &.tonal { background: var(--mat-sys-surface-container-high); color: var(--mat-sys-on-surface-variant); }

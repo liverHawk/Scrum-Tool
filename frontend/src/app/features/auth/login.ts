@@ -3,6 +3,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { ActivatedRoute, Router } from '@angular/router';
 import { AuthStore } from '../../core/auth.store';
 import { Rpc } from '../../core/rpc.service';
+import { TPipe } from '../../core/i18n';
 
 /** Messages for the `?error=` codes the backend's /auth/google/callback redirects with. */
 const ERRORS: Record<string, string> = {
@@ -17,7 +18,7 @@ const ERRORS: Record<string, string> = {
 
 @Component({
   selector: 'app-login',
-  imports: [MatIconModule],
+  imports: [MatIconModule, TPipe],
   styles: `
     .wrap { min-height: 100dvh; display: grid; place-items: center; padding: 16px; box-sizing: border-box; }
     .card { width: 100%; max-width: 400px; padding: 24px; }
@@ -36,11 +37,11 @@ const ERRORS: Record<string, string> = {
     <div class="wrap">
       <div class="panel-card card">
         <div class="brand"><span class="logo"><mat-icon>view_kanban</mat-icon></span>Scrum</div>
-        <h1>Sign in</h1>
-        <p class="lead muted">Continue with your Google account to open your workspace.</p>
-        @if (message()) { <p class="err" role="alert">{{ message() }}</p> }
+        <h1>{{ 'Sign in' | t }}</h1>
+        <p class="lead muted">{{ 'Continue with your Google account to open your workspace.' | t }}</p>
+        @if (message()) { <p class="err" role="alert">{{ message() | t }}</p> }
         @if (enabled() === false) {
-          <p class="err" role="alert">Google sign-in is not configured on this server.</p>
+          <p class="err" role="alert">{{ 'Google sign-in is not configured on this server.' | t }}</p>
         }
         <button class="btn outline google" type="button" (click)="signIn()" [disabled]="enabled() !== true">
           <svg viewBox="0 0 48 48" aria-hidden="true">
@@ -49,9 +50,8 @@ const ERRORS: Record<string, string> = {
             <path fill="#FBBC05" d="M10.5 28.7a14.5 14.5 0 0 1 0-9.4l-7.9-6.1a24 24 0 0 0 0 21.6l7.9-6.1z"/>
             <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/>
           </svg>
-          Continue with Google
-        </button>
-        <p class="note muted">Access is limited to approved accounts.</p>
+          {{ 'Continue with Google' | t }}</button>
+        <p class="note muted">{{ 'Access is limited to approved accounts.' | t }}</p>
       </div>
     </div>
   `,
@@ -81,7 +81,7 @@ export class Login {
       () => {
         // A network/server failure is not "not configured": keep the button usable and say so.
         this.enabled.set(true);
-        this.message.set(ERRORS['server']);
+        if (!this.message()) this.message.set(ERRORS['server']); // don't hide the reason from ?error=
       },
     );
     // Already signed in (e.g. opened /login again): go straight to the app.

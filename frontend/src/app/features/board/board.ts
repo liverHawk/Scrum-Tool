@@ -9,10 +9,11 @@ import { Rpc, errorMessage } from '../../core/rpc.service';
 import { ISSUE_TYPES, PRIORITIES, PRIORITY_META, TYPE_META } from '../../core/ui';
 import { IssueCard } from '../issue-detail/issue-card';
 import { IssueDialogs } from '../issue-detail/issue-dialogs';
+import { TPipe } from '../../core/i18n';
 
 @Component({
   selector: 'app-board',
-  imports: [DragDropModule, FormsModule, IssueCard, MatIconModule],
+  imports: [DragDropModule, FormsModule, IssueCard, MatIconModule, TPipe],
   styles: `
     :host { display: block; }
     .head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
@@ -52,25 +53,25 @@ import { IssueDialogs } from '../issue-detail/issue-dialogs';
           @if (sprint()?.goal) { <p class="muted">{{ sprint()!.goal }}</p> }
         </div>
         <span class="spacer"></span>
-        <button class="btn" (click)="create()" [disabled]="!sprint()"><mat-icon>add</mat-icon>Create issue</button>
+        <button class="btn" (click)="create()" [disabled]="!sprint()"><mat-icon>add</mat-icon>{{ 'Create issue' | t }}</button>
       </div>
       @if (!sprint()) {
-        <p class="muted">There is no active sprint. Start one from the Backlog.</p>
+        <p class="muted">{{ 'There is no active sprint. Start one from the Backlog.' | t }}</p>
       } @else {
         <div class="filters">
           <label class="search"><mat-icon>search</mat-icon>
-            <input type="search" placeholder="Search" aria-label="Search" [ngModel]="search()" (ngModelChange)="search.set($event)" />
+            <input type="search" [placeholder]="'Search' | t" [attr.aria-label]="'Search' | t" [ngModel]="search()" (ngModelChange)="search.set($event)" />
           </label>
-          <label class="select"><select aria-label="Type" [ngModel]="type()" (ngModelChange)="type.set(+$event)">
-              <option [ngValue]="0">Type</option>
-              @for (t of types; track t) { <option [ngValue]="t">{{ typeMeta[t].label }}</option> }
+          <label class="select"><select [attr.aria-label]="'Type' | t" [ngModel]="type()" (ngModelChange)="type.set(+$event)">
+              <option [ngValue]="0">{{ 'Type' | t }}</option>
+              @for (t of types; track t) { <option [ngValue]="t">{{ typeMeta[t].label | t }}</option> }
             </select><mat-icon>expand_more</mat-icon></label>
-          <label class="select"><select aria-label="Priority" [ngModel]="priority()" (ngModelChange)="priority.set(+$event)">
-              <option [ngValue]="0">Priority</option>
-              @for (p of priorities; track p) { <option [ngValue]="p">{{ prioMeta[p].label }}</option> }
+          <label class="select"><select [attr.aria-label]="'Priority' | t" [ngModel]="priority()" (ngModelChange)="priority.set(+$event)">
+              <option [ngValue]="0">{{ 'Priority' | t }}</option>
+              @for (p of priorities; track p) { <option [ngValue]="p">{{ prioMeta[p].label | t }}</option> }
             </select><mat-icon>expand_more</mat-icon></label>
-          <label class="select"><select aria-label="Epic" [ngModel]="epic()" (ngModelChange)="epic.set($event)">
-              <option value="">Epic</option>
+          <label class="select"><select [attr.aria-label]="'Epic' | t" [ngModel]="epic()" (ngModelChange)="epic.set($event)">
+              <option value="">{{ 'Epic' | t }}</option>
               @for (e of epics(); track e.id) { <option [value]="e.id">{{ e.title }}</option> }
             </select><mat-icon>expand_more</mat-icon></label>
         </div>
@@ -80,13 +81,13 @@ import { IssueDialogs } from '../issue-detail/issue-dialogs';
             <section class="col" [attr.aria-label]="st.name">
               <header>
                 <span class="dot" [style.background]="st.color"></span>
-                <h2>{{ st.name }}</h2>
+                <h2>{{ st.name | t }}</h2>
                 <span class="count">{{ columns().get(st.id)?.length ?? 0 }}</span>
               </header>
               <div class="list" cdkDropList [id]="st.id" [cdkDropListData]="st.id" (cdkDropListDropped)="drop($event)">
                 @for (i of columns().get(st.id) ?? []; track i.id) {
                   <app-issue-card cdkDrag [cdkDragData]="i" [issue]="i" [epics]="epicMap()" (click)="open(i)" (keydown.enter)="open(i)">
-                    <div *cdkDragPlaceholder class="drop-zone">Drop to move to {{ st.name }}</div>
+                    <div *cdkDragPlaceholder class="drop-zone">{{ 'Drop to move to {name}' | t: { name: st.name } }}</div>
                   </app-issue-card>
                 }
               </div>

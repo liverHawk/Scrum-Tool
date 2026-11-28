@@ -18,4 +18,5 @@ dev-frontend:
 
 test:
 	cd backend && go test -v ./...
+	cd frontend && npm run i18n:check
 	cd frontend && npm run build
