@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { AuthStore } from '../../core/auth.store';
 import { ProjectStore } from '../../core/project.store';
@@ -18,9 +18,6 @@ const NAV = [
   { path: 'guide', label: 'Scrum guide', icon: 'school' },
   { path: 'settings', label: 'Settings', icon: 'settings' },
 ];
-
-/** Screens that work without a project, so they render before the first one exists. */
-const PROJECT_FREE = ['/guide'];
 
 const LANGS: { code: Lang; label: string }[] = [
   { code: 'en', label: 'EN' },
@@ -132,12 +129,21 @@ export class Shell {
   protected readonly i18n = inject(I18n);
   protected readonly nav = signal(window.innerWidth >= 900);
   private readonly router = inject(Router);
-  private readonly url = toSignal(
-    this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map((e) => e.urlAfterRedirects)),
-    { initialValue: this.router.url },
+  /** Routes marked `data.projectFree` (Settings, Guide) render before the first project exists. */
+  protected readonly projectFree = toSignal(
+    this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map(() => this.isProjectFree())),
+    { initialValue: this.isProjectFree() },
   );
-  protected readonly projectFree = computed(() => PROJECT_FREE.some((p) => this.url().split(/[?#]/)[0] === p));
   protected readonly initials = computed(() =>
     (this.auth.user()?.name ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join(''),
   );
+
+  private isProjectFree(): boolean {
+    let r: ActivatedRouteSnapshot | null = this.router.routerState.snapshot.root;
+    while (r) {
+      if (r.data['projectFree']) return true;
+      r = r.firstChild;
+    }
+    return false;
+  }
 }

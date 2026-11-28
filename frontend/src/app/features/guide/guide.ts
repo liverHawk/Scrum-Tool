@@ -2,7 +2,7 @@ import { Component, computed, inject } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
 import { RouterLink } from '@angular/router';
-import { I18n, Lang } from '../../core/i18n';
+import { I18n, Lang, TPipe } from '../../core/i18n';
 
 /**
  * A static explainer of Scrum and how each part maps onto this app's screens.
@@ -26,8 +26,7 @@ function loc<T>(v: T, lang: Lang): Loc<T> {
 interface Step { icon: string; title: L; body: L; link?: { path: string; label: L } }
 interface Card { icon: string; title: L; body: L; points?: L[]; timebox?: L; link?: { path: string; label: L } }
 
-const T = {
-  title: { en: 'Scrum guide', ja: 'スクラムガイド' },
+const TEXT = {
   intro: {
     en: 'Scrum is a lightweight framework for delivering value in short, fixed-length iterations called sprints. A small team plans a slice of work, builds it, shows the result, and improves how it works — then repeats.',
     ja: 'スクラムは、スプリントと呼ばれる短く固定長の反復で価値を届けるための軽量なフレームワークです。小さなチームが作業の一部を計画し、作り、成果を見せ、進め方を改善する。これを繰り返します。',
@@ -153,11 +152,11 @@ const VALUES: Card[] = [
   { icon: 'bolt', title: { en: 'Courage', ja: '勇気' }, body: { en: 'Have the courage to do the right thing and tackle hard problems.', ja: '正しいことをし、難しい問題に取り組む勇気を持つ。' } },
 ];
 
-const CONTENT = { t: T, cycle: CYCLE, pillars: PILLARS, roles: ROLES, events: EVENTS, artifacts: ARTIFACTS, glossary: GLOSSARY, values: VALUES };
+const CONTENT = { t: TEXT, cycle: CYCLE, pillars: PILLARS, roles: ROLES, events: EVENTS, artifacts: ARTIFACTS, glossary: GLOSSARY, values: VALUES };
 
 @Component({
   selector: 'app-guide',
-  imports: [MatIconModule, RouterLink, NgTemplateOutlet],
+  imports: [MatIconModule, RouterLink, NgTemplateOutlet, TPipe],
   styles: `
     .page { max-width: 1080px; }
     .page-head p { max-width: 720px; }
@@ -209,7 +208,7 @@ const CONTENT = { t: T, cycle: CYCLE, pillars: PILLARS, roles: ROLES, events: EV
 
     <div class="page">
       <div class="page-head">
-        <h1>{{ c.t.title }}</h1>
+        <h1>{{ 'Scrum guide' | t }}</h1>
         <p class="muted">{{ c.t.intro }}</p>
       </div>
 
@@ -228,22 +227,37 @@ const CONTENT = { t: T, cycle: CYCLE, pillars: PILLARS, roles: ROLES, events: EV
         <div class="loop"><mat-icon aria-hidden="true">replay</mat-icon>{{ c.t.repeat }}</div>
       </section>
 
-      @for (s of sections(); track $index) {
-        <section>
-          <h2>{{ s.title }}</h2>
-          <div class="grid" [class.wide]="s.wide">
-            @for (x of s.cards; track $index) { <ng-container *ngTemplateOutlet="card; context: { $implicit: x }" /> }
-          </div>
-        </section>
-        @if (s.glossaryAfter) {
-          <section>
-            <h2>{{ c.t.glossaryTitle }}</h2>
-            <dl class="box">
-              @for (g of c.glossary; track $index) { <dt>{{ g.term }}</dt><dd>{{ g.desc }}</dd> }
-            </dl>
-          </section>
-        }
-      }
+      <section>
+        <h2>{{ c.t.pillarsTitle }}</h2>
+        <div class="grid">@for (x of c.pillars; track $index) { <ng-container *ngTemplateOutlet="card; context: { $implicit: x }" /> }</div>
+      </section>
+
+      <section>
+        <h2>{{ c.t.rolesTitle }}</h2>
+        <div class="grid wide">@for (x of c.roles; track $index) { <ng-container *ngTemplateOutlet="card; context: { $implicit: x }" /> }</div>
+      </section>
+
+      <section>
+        <h2>{{ c.t.eventsTitle }}</h2>
+        <div class="grid wide">@for (x of c.events; track $index) { <ng-container *ngTemplateOutlet="card; context: { $implicit: x }" /> }</div>
+      </section>
+
+      <section>
+        <h2>{{ c.t.artifactsTitle }}</h2>
+        <div class="grid wide">@for (x of c.artifacts; track $index) { <ng-container *ngTemplateOutlet="card; context: { $implicit: x }" /> }</div>
+      </section>
+
+      <section>
+        <h2>{{ c.t.glossaryTitle }}</h2>
+        <dl class="box">
+          @for (g of c.glossary; track $index) { <dt>{{ g.term }}</dt><dd>{{ g.desc }}</dd> }
+        </dl>
+      </section>
+
+      <section>
+        <h2>{{ c.t.valuesTitle }}</h2>
+        <div class="grid">@for (x of c.values; track $index) { <ng-container *ngTemplateOutlet="card; context: { $implicit: x }" /> }</div>
+      </section>
 
       <p class="muted source">{{ c.t.source }}</p>
     </div>
@@ -253,14 +267,4 @@ export class Guide {
   private readonly i18n = inject(I18n);
   /** Resolved once per language change rather than per string on every change-detection pass. */
   protected readonly content = computed(() => loc(CONTENT, this.i18n.lang()));
-  protected readonly sections = computed(() => {
-    const c = this.content();
-    return [
-      { title: c.t.pillarsTitle, cards: c.pillars, wide: false, glossaryAfter: false },
-      { title: c.t.rolesTitle, cards: c.roles, wide: true, glossaryAfter: false },
-      { title: c.t.eventsTitle, cards: c.events, wide: true, glossaryAfter: false },
-      { title: c.t.artifactsTitle, cards: c.artifacts, wide: true, glossaryAfter: true },
-      { title: c.t.valuesTitle, cards: c.values, wide: false, glossaryAfter: false },
-    ];
-  });
 }
