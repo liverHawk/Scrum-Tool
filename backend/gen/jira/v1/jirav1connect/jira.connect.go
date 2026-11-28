@@ -106,6 +106,9 @@ const (
 	// IssueServiceDeleteIssueProcedure is the fully-qualified name of the IssueService's DeleteIssue
 	// RPC.
 	IssueServiceDeleteIssueProcedure = "/jira.v1.IssueService/DeleteIssue"
+	// IssueServiceSearchIssuesProcedure is the fully-qualified name of the IssueService's SearchIssues
+	// RPC.
+	IssueServiceSearchIssuesProcedure = "/jira.v1.IssueService/SearchIssues"
 	// IssueServiceMoveIssueProcedure is the fully-qualified name of the IssueService's MoveIssue RPC.
 	IssueServiceMoveIssueProcedure = "/jira.v1.IssueService/MoveIssue"
 	// IssueServiceAddCommentProcedure is the fully-qualified name of the IssueService's AddComment RPC.
@@ -711,6 +714,8 @@ type IssueServiceClient interface {
 	CreateIssue(context.Context, *connect.Request[v1.CreateIssueRequest]) (*connect.Response[v1.CreateIssueResponse], error)
 	UpdateIssue(context.Context, *connect.Request[v1.UpdateIssueRequest]) (*connect.Response[v1.UpdateIssueResponse], error)
 	DeleteIssue(context.Context, *connect.Request[v1.DeleteIssueRequest]) (*connect.Response[v1.DeleteIssueResponse], error)
+	// Semantic search (Vertex AI Search). FailedPrecondition when not configured.
+	SearchIssues(context.Context, *connect.Request[v1.SearchIssuesRequest]) (*connect.Response[v1.SearchIssuesResponse], error)
 	MoveIssue(context.Context, *connect.Request[v1.MoveIssueRequest]) (*connect.Response[v1.MoveIssueResponse], error)
 	AddComment(context.Context, *connect.Request[v1.AddCommentRequest]) (*connect.Response[v1.AddCommentResponse], error)
 	DeleteComment(context.Context, *connect.Request[v1.DeleteCommentRequest]) (*connect.Response[v1.DeleteCommentResponse], error)
@@ -759,6 +764,12 @@ func NewIssueServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(issueServiceMethods.ByName("DeleteIssue")),
 			connect.WithClientOptions(opts...),
 		),
+		searchIssues: connect.NewClient[v1.SearchIssuesRequest, v1.SearchIssuesResponse](
+			httpClient,
+			baseURL+IssueServiceSearchIssuesProcedure,
+			connect.WithSchema(issueServiceMethods.ByName("SearchIssues")),
+			connect.WithClientOptions(opts...),
+		),
 		moveIssue: connect.NewClient[v1.MoveIssueRequest, v1.MoveIssueResponse](
 			httpClient,
 			baseURL+IssueServiceMoveIssueProcedure,
@@ -799,6 +810,7 @@ type issueServiceClient struct {
 	createIssue     *connect.Client[v1.CreateIssueRequest, v1.CreateIssueResponse]
 	updateIssue     *connect.Client[v1.UpdateIssueRequest, v1.UpdateIssueResponse]
 	deleteIssue     *connect.Client[v1.DeleteIssueRequest, v1.DeleteIssueResponse]
+	searchIssues    *connect.Client[v1.SearchIssuesRequest, v1.SearchIssuesResponse]
 	moveIssue       *connect.Client[v1.MoveIssueRequest, v1.MoveIssueResponse]
 	addComment      *connect.Client[v1.AddCommentRequest, v1.AddCommentResponse]
 	deleteComment   *connect.Client[v1.DeleteCommentRequest, v1.DeleteCommentResponse]
@@ -829,6 +841,11 @@ func (c *issueServiceClient) UpdateIssue(ctx context.Context, req *connect.Reque
 // DeleteIssue calls jira.v1.IssueService.DeleteIssue.
 func (c *issueServiceClient) DeleteIssue(ctx context.Context, req *connect.Request[v1.DeleteIssueRequest]) (*connect.Response[v1.DeleteIssueResponse], error) {
 	return c.deleteIssue.CallUnary(ctx, req)
+}
+
+// SearchIssues calls jira.v1.IssueService.SearchIssues.
+func (c *issueServiceClient) SearchIssues(ctx context.Context, req *connect.Request[v1.SearchIssuesRequest]) (*connect.Response[v1.SearchIssuesResponse], error) {
+	return c.searchIssues.CallUnary(ctx, req)
 }
 
 // MoveIssue calls jira.v1.IssueService.MoveIssue.
@@ -863,6 +880,8 @@ type IssueServiceHandler interface {
 	CreateIssue(context.Context, *connect.Request[v1.CreateIssueRequest]) (*connect.Response[v1.CreateIssueResponse], error)
 	UpdateIssue(context.Context, *connect.Request[v1.UpdateIssueRequest]) (*connect.Response[v1.UpdateIssueResponse], error)
 	DeleteIssue(context.Context, *connect.Request[v1.DeleteIssueRequest]) (*connect.Response[v1.DeleteIssueResponse], error)
+	// Semantic search (Vertex AI Search). FailedPrecondition when not configured.
+	SearchIssues(context.Context, *connect.Request[v1.SearchIssuesRequest]) (*connect.Response[v1.SearchIssuesResponse], error)
 	MoveIssue(context.Context, *connect.Request[v1.MoveIssueRequest]) (*connect.Response[v1.MoveIssueResponse], error)
 	AddComment(context.Context, *connect.Request[v1.AddCommentRequest]) (*connect.Response[v1.AddCommentResponse], error)
 	DeleteComment(context.Context, *connect.Request[v1.DeleteCommentRequest]) (*connect.Response[v1.DeleteCommentResponse], error)
@@ -907,6 +926,12 @@ func NewIssueServiceHandler(svc IssueServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(issueServiceMethods.ByName("DeleteIssue")),
 		connect.WithHandlerOptions(opts...),
 	)
+	issueServiceSearchIssuesHandler := connect.NewUnaryHandler(
+		IssueServiceSearchIssuesProcedure,
+		svc.SearchIssues,
+		connect.WithSchema(issueServiceMethods.ByName("SearchIssues")),
+		connect.WithHandlerOptions(opts...),
+	)
 	issueServiceMoveIssueHandler := connect.NewUnaryHandler(
 		IssueServiceMoveIssueProcedure,
 		svc.MoveIssue,
@@ -949,6 +974,8 @@ func NewIssueServiceHandler(svc IssueServiceHandler, opts ...connect.HandlerOpti
 			issueServiceUpdateIssueHandler.ServeHTTP(w, r)
 		case IssueServiceDeleteIssueProcedure:
 			issueServiceDeleteIssueHandler.ServeHTTP(w, r)
+		case IssueServiceSearchIssuesProcedure:
+			issueServiceSearchIssuesHandler.ServeHTTP(w, r)
 		case IssueServiceMoveIssueProcedure:
 			issueServiceMoveIssueHandler.ServeHTTP(w, r)
 		case IssueServiceAddCommentProcedure:
@@ -986,6 +1013,10 @@ func (UnimplementedIssueServiceHandler) UpdateIssue(context.Context, *connect.Re
 
 func (UnimplementedIssueServiceHandler) DeleteIssue(context.Context, *connect.Request[v1.DeleteIssueRequest]) (*connect.Response[v1.DeleteIssueResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jira.v1.IssueService.DeleteIssue is not implemented"))
+}
+
+func (UnimplementedIssueServiceHandler) SearchIssues(context.Context, *connect.Request[v1.SearchIssuesRequest]) (*connect.Response[v1.SearchIssuesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jira.v1.IssueService.SearchIssues is not implemented"))
 }
 
 func (UnimplementedIssueServiceHandler) MoveIssue(context.Context, *connect.Request[v1.MoveIssueRequest]) (*connect.Response[v1.MoveIssueResponse], error) {

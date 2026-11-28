@@ -29,7 +29,7 @@ func (s *AiService) client() (*Gemini, error) {
 }
 
 func (s *AiService) GetAiStatus(context.Context, *connect.Request[jirav1.GetAiStatusRequest]) (*connect.Response[jirav1.GetAiStatusResponse], error) {
-	out := &jirav1.GetAiStatusResponse{}
+	out := &jirav1.GetAiStatusResponse{SearchEnabled: s.Search != nil}
 	if s.Gemini != nil {
 		out.Enabled, out.Model = true, s.Gemini.Model
 	}

@@ -3,8 +3,9 @@ import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { Issue, IssuePriority, IssueType } from '../../../gen/jira/v1/jira_pb';
+import { issueSearch } from '../../core/semantic-search';
 import { ProjectStore } from '../../core/project.store';
-import { rankAt } from '../../core/rank';
+import { rankAmong } from '../../core/rank';
 import { Rpc, errorMessage } from '../../core/rpc.service';
 import { ISSUE_TYPES, PRIORITIES, PRIORITY_META, TYPE_META } from '../../core/ui';
 import { IssueCard } from '../issue-detail/issue-card';
@@ -86,7 +87,7 @@ import { TPipe } from '../../core/i18n';
               </header>
               <div class="list" cdkDropList [id]="st.id" [cdkDropListData]="st.id" (cdkDropListDropped)="drop($event)">
                 @for (i of columns().get(st.id) ?? []; track i.id) {
-                  <app-issue-card cdkDrag [cdkDragData]="i" [issue]="i" [epics]="epicMap()" (click)="open(i)" (keydown.enter)="open(i)">
+                  <app-issue-card cdkDrag [cdkDragData]="i" [issue]="i" [epics]="epicMap()" [related]="find.relatedIds().has(i.id)" (click)="open(i)" (keydown.enter)="open(i)">
                     <div *cdkDragPlaceholder class="drop-zone">{{ 'Drop to move to {name}' | t: { name: st.name } }}</div>
                   </app-issue-card>
                 }
@@ -120,19 +121,22 @@ export class Board {
 
   /** Filtered issues grouped by status, each column ordered by rank. */
   protected readonly columns = computed(() => {
-    const q = this.search().trim().toLowerCase();
     const map = new Map<string, Issue[]>();
     for (const i of this.issues()) {
       if (i.type === IssueType.EPIC) continue;
       if (this.type() && i.type !== this.type()) continue;
       if (this.priority() && i.priority !== (this.priority() as IssuePriority)) continue;
       if (this.epic() && i.epicId !== this.epic()) continue;
-      if (q && !i.title.toLowerCase().includes(q) && !i.key.toLowerCase().includes(q)) continue;
+      if (!this.find.shows(i)) continue;
       (map.get(i.statusId) ?? map.set(i.statusId, []).get(i.statusId)!).push(i);
     }
     for (const l of map.values()) l.sort((a, b) => a.rank - b.rank);
     return map;
   });
+
+
+  /** Text filter + semantic hits; `find.relatedIds` marks cards shown only by the semantic index. */
+  protected readonly find = issueSearch(() => this.search());
 
   constructor() {
     effect(() => {
@@ -172,8 +176,12 @@ export class Board {
     const issue = ev.item.data as Issue;
     const statusId = ev.container.data;
     // Ranks of the target column as displayed, minus the dragged card.
-    const ranks = (this.columns().get(statusId) ?? []).filter((i) => i.id !== issue.id).map((i) => i.rank);
-    const rank = rankAt(ranks, ev.currentIndex);
+    const shown = (this.columns().get(statusId) ?? []).filter((i) => i.id !== issue.id).map((i) => i.rank);
+    const all = this.issues()
+      .filter((i) => i.type !== IssueType.EPIC && i.id !== issue.id && i.statusId === statusId)
+      .map((i) => i.rank)
+      .sort((x, y) => x - y);
+    const rank = rankAmong(all, shown, ev.currentIndex);
     if (statusId === issue.statusId && rank === issue.rank) return;
 
     const before = this.issues();

@@ -158,6 +158,27 @@ func (s *ProjectService) DeleteProject(ctx context.Context, req *connect.Request
 		return nil, errInternal(err)
 	}
 	defer tx.Rollback()
+	// Read inside the transaction so an issue created concurrently can't be deleted without being de-indexed.
+	var issueIDs []string
+	if s.Search != nil {
+		rows, err := tx.Query(ctx, `SELECT id FROM issues WHERE project_id = ?`, p.Id)
+		if err != nil {
+			return nil, errInternal(err)
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, errInternal(err)
+			}
+			issueIDs = append(issueIDs, id)
+		}
+		err = rows.Err()
+		rows.Close() // release the connection before the next statement
+		if err != nil {
+			return nil, errInternal(err)
+		}
+	}
 	// Break self-references so the issue delete is order-independent.
 	if _, err := tx.Exec(ctx, `UPDATE issues SET epic_id = NULL, parent_id = NULL WHERE project_id = ?`, p.Id); err != nil {
 		return nil, errInternal(err)
@@ -170,6 +191,9 @@ func (s *ProjectService) DeleteProject(ctx context.Context, req *connect.Request
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, errInternal(err)
+	}
+	for _, id := range issueIDs {
+		s.SyncIssue(id)
 	}
 	return connect.NewResponse(&jirav1.DeleteProjectResponse{}), nil
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -343,6 +345,7 @@ func (s *IssueService) CreateIssue(ctx context.Context, req *connect.Request[jir
 	if err != nil {
 		return nil, err
 	}
+	s.SyncIssue(is.Id)
 	return connect.NewResponse(&jirav1.CreateIssueResponse{Issue: is}), nil
 }
 
@@ -497,16 +500,39 @@ func (s *IssueService) UpdateIssue(ctx context.Context, req *connect.Request[jir
 	if err != nil {
 		return nil, err
 	}
+	for _, c := range changes {
+		if c.field == "title" || c.field == "description" { // the only indexed text
+			s.SyncIssue(is.Id)
+			break
+		}
+	}
 	return connect.NewResponse(&jirav1.UpdateIssueResponse{Issue: is}), nil
 }
 
 func (s *IssueService) DeleteIssue(ctx context.Context, req *connect.Request[jirav1.DeleteIssueRequest]) (*connect.Response[jirav1.DeleteIssueResponse], error) {
-	res, err := s.Store.Exec(ctx, `DELETE FROM issues WHERE id = ?`, req.Msg.Id)
+	tx, err := s.Store.BeginTx(ctx)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	defer tx.Rollback()
+	// parent_id cascades, so sub-tasks vanish with the issue. Collect them in the same transaction as the
+	// delete so none can slip in between, and de-index them too.
+	gone, err := withDescendants(ctx, tx, s.Search != nil, req.Msg.Id)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	res, err := tx.Exec(ctx, `DELETE FROM issues WHERE id = ?`, req.Msg.Id)
 	if err != nil {
 		return nil, errInternal(err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, errNotFound("issue")
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errInternal(err)
+	}
+	for _, id := range gone {
+		s.SyncIssue(id)
 	}
 	return connect.NewResponse(&jirav1.DeleteIssueResponse{}), nil
 }
@@ -587,6 +613,7 @@ func (s *IssueService) AddComment(ctx context.Context, req *connect.Request[jira
 		c.Id, c.IssueId, c.AuthorId, c.Body, c.CreatedAt); err != nil {
 		return nil, errInternal(err)
 	}
+	s.SyncIssue(c.IssueId)
 	return connect.NewResponse(&jirav1.AddCommentResponse{Comment: c}), nil
 }
 
@@ -595,8 +622,8 @@ func (s *IssueService) DeleteComment(ctx context.Context, req *connect.Request[j
 	if err != nil {
 		return nil, err
 	}
-	var author string
-	if err := s.Store.QueryRow(ctx, `SELECT author_id FROM comments WHERE id = ?`, req.Msg.Id).Scan(&author); err != nil {
+	var author, issueID string
+	if err := s.Store.QueryRow(ctx, `SELECT author_id, issue_id FROM comments WHERE id = ?`, req.Msg.Id).Scan(&author, &issueID); err != nil {
 		if isNoRows(err) {
 			return nil, errNotFound("comment")
 		}
@@ -608,6 +635,7 @@ func (s *IssueService) DeleteComment(ctx context.Context, req *connect.Request[j
 	if _, err := s.Store.Exec(ctx, `DELETE FROM comments WHERE id = ?`, req.Msg.Id); err != nil {
 		return nil, errInternal(err)
 	}
+	s.SyncIssue(issueID)
 	return connect.NewResponse(&jirav1.DeleteCommentResponse{}), nil
 }
 
@@ -718,4 +746,81 @@ func (s *IssueService) DeleteIssueLink(ctx context.Context, req *connect.Request
 		return nil, errNotFound("link")
 	}
 	return connect.NewResponse(&jirav1.DeleteIssueLinkResponse{}), nil
+}
+
+// SearchIssues runs a semantic query against Vertex AI Search and returns the matching issues of one
+// project, best match first. The index only supplies ranking; issue data always comes from the DB.
+func (s *IssueService) SearchIssues(ctx context.Context, req *connect.Request[jirav1.SearchIssuesRequest]) (*connect.Response[jirav1.SearchIssuesResponse], error) {
+	if s.Search == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("semantic search is not configured: set VERTEX_SEARCH_PROJECT and VERTEX_SEARCH_DATASTORE"))
+	}
+	q := strings.TrimSpace(req.Msg.Query)
+	if utf8.RuneCountInString(q) > 200 {
+		return nil, errInvalid("query is too long (max 200 characters)")
+	}
+	if req.Msg.ProjectId == "" || q == "" {
+		return nil, errInvalid("project_id and query are required")
+	}
+	// Check the project first so a bogus id doesn't cost a paid call.
+	if err := s.requireProject(ctx, req.Msg.ProjectId); err != nil {
+		return nil, err
+	}
+	ids, err := s.Search.query(ctx, q, req.Msg.ProjectId)
+	if err != nil {
+		// The upstream error carries the project and data store ids; keep it in the log, not the response.
+		log.Printf("semantic search: %v", err)
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("search is temporarily unavailable"))
+	}
+	out := &jirav1.SearchIssuesResponse{}
+	if len(ids) == 0 {
+		return connect.NewResponse(out), nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := []any{req.Msg.ProjectId}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	list, err := queryIssues(ctx, s.Store, `WHERE i.project_id = ? AND i.id IN (`+marks+`)`, args...)
+	if err != nil {
+		return nil, errInternal(err)
+	}
+	byID := make(map[string]*jirav1.Issue, len(list))
+	for _, is := range list {
+		byID[is.Id] = is
+	}
+	for _, id := range ids {
+		if is, ok := byID[id]; ok {
+			out.Issues = append(out.Issues, is)
+		}
+	}
+	return connect.NewResponse(out), nil
+}
+
+// withDescendants returns id plus every issue below it via parent_id. The walk only runs when index is
+// true (semantic search on); otherwise just id comes back.
+func withDescendants(ctx context.Context, tx *db.Tx, index bool, id string) ([]string, error) {
+	out := []string{id}
+	if !index {
+		return out, nil
+	}
+	for next := 0; next < len(out); next++ {
+		rows, err := tx.Query(ctx, `SELECT id FROM issues WHERE parent_id = ?`, out[next])
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var c string
+			if err := rows.Scan(&c); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out = append(out, c)
+		}
+		err = rows.Err()
+		rows.Close() // release the connection before the next statement
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

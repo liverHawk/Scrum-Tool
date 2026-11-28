@@ -4,8 +4,9 @@ import { FormsModule } from '@angular/forms';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { Issue, IssueType, Sprint, SprintStatus, StatusCategory } from '../../../gen/jira/v1/jira_pb';
+import { issueSearch } from '../../core/semantic-search';
 import { ProjectStore } from '../../core/project.store';
-import { rankAt } from '../../core/rank';
+import { rankAmong } from '../../core/rank';
 import { Rpc, errorMessage } from '../../core/rpc.service';
 import { IssueCard } from '../issue-detail/issue-card';
 import { IssueDialogs } from '../issue-detail/issue-dialogs';
@@ -21,6 +22,11 @@ const BACKLOG = 'backlog';
     .head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 24px; }
     .head h1 { margin: 0; font: 600 24px/32px Roboto, sans-serif; }
     .head p { margin: 4px 0 0; font: 400 14px/20px Roboto, sans-serif; }
+    .search { position: relative; width: 256px; align-self: center; }
+    .search mat-icon { position: absolute; top: 9px; left: 10px; font-size: 18px; width: 18px; height: 18px; pointer-events: none; color: var(--mat-sys-on-surface-variant); }
+    .search input { box-sizing: border-box; width: 100%; height: 36px; padding: 0 12px 0 36px; border-radius: 8px; border: 1px solid var(--mat-sys-outline-variant);
+      background: var(--mat-sys-surface-container-lowest); color: var(--mat-sys-on-surface); font: 400 14px/20px Roboto, sans-serif; }
+    .search input:focus-visible { outline: 2px solid var(--mat-sys-primary); outline-offset: -1px; }
     .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
     @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
     .box { box-sizing: border-box; border: 1px solid var(--mat-sys-outline-variant); background: var(--mat-sys-surface-container); }
@@ -65,6 +71,9 @@ const BACKLOG = 'backlog';
           <p class="muted">{{ 'Plan upcoming sprints and prioritize issues across epics.' | t }}</p>
         </div>
         <span class="spacer"></span>
+        <label class="search"><mat-icon>search</mat-icon>
+          <input type="search" [placeholder]="'Search' | t" [attr.aria-label]="'Search' | t" [ngModel]="search()" (ngModelChange)="search.set($event)" />
+        </label>
         <button class="btn" (click)="sprintDialog({ mode: 'create' })"><mat-icon>add</mat-icon>{{ 'Create sprint' | t }}</button>
       </div>
       @if (error()) { <p class="error-text" role="alert">{{ error() }}</p> }
@@ -101,7 +110,7 @@ const BACKLOG = 'backlog';
               @if (s.goal) { <p class="goal muted">{{ s.goal }}</p> }
               <div class="list" cdkDropList [id]="s.id" [cdkDropListData]="s.id" (cdkDropListDropped)="drop($event)">
                 @for (i of lists().get(s.id) ?? []; track i.id) {
-                  <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" (click)="open(i)" (keydown.enter)="open(i)">
+                  <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" [related]="find.relatedIds().has(i.id)" (click)="open(i)" (keydown.enter)="open(i)">
                     <div *cdkDragPlaceholder class="drop-zone"></div>
                   </app-issue-card>
                 } @empty { <p class="empty muted">{{ 'Drag issues here to plan this sprint.' | t }}</p> }
@@ -112,7 +121,7 @@ const BACKLOG = 'backlog';
             <header><h2>{{ 'Backlog' | t }}</h2><span class="chip pts">{{ '{n} pts' | t: { n: points(backlogId) } }}</span></header>
             <div class="list" cdkDropList [id]="backlogId" [cdkDropListData]="backlogId" (cdkDropListDropped)="drop($event)">
               @for (i of lists().get(backlogId) ?? []; track i.id) {
-                <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" (click)="open(i)" (keydown.enter)="open(i)">
+                <app-issue-card cdkDrag variant="row" [cdkDragData]="i" [issue]="i" [epics]="epicMap()" [related]="find.relatedIds().has(i.id)" (click)="open(i)" (keydown.enter)="open(i)">
                   <div *cdkDragPlaceholder class="drop-zone"></div>
                 </app-issue-card>
               } @empty { <p class="empty muted">{{ 'The backlog is empty.' | t }}</p> }
@@ -140,6 +149,7 @@ export class Backlog {
   protected readonly issues = signal<Issue[]>([]);
   protected readonly error = signal('');
   protected readonly epic = signal('');
+  protected readonly search = signal('');
   protected quickTitle = '';
 
   protected readonly openSprints = computed(() => this.store.sprints().filter((s) => s.status !== SprintStatus.CLOSED).sort((a, b) => b.status - a.status));
@@ -147,7 +157,7 @@ export class Backlog {
   protected readonly epicMap = computed(() => new Map(this.epics().map((e) => [e.id, e])));
 
   /** Non-epic issues grouped by sprint id (or 'backlog'), filtered by the selected epic, ordered by rank. */
-  protected readonly lists = computed(() => {
+  private readonly byEpic = computed(() => {
     const map = new Map<string, Issue[]>();
     for (const i of this.issues()) {
       if (i.type === IssueType.EPIC || (this.epic() && i.epicId !== this.epic())) continue;
@@ -157,6 +167,16 @@ export class Backlog {
     for (const l of map.values()) l.sort((a, b) => a.rank - b.rank);
     return map;
   });
+
+  /** What the screen shows: `byEpic` narrowed by the search text. Point totals use `byEpic` instead. */
+  protected readonly lists = computed(() => {
+    const map = new Map<string, Issue[]>();
+    for (const [key, list] of this.byEpic()) map.set(key, list.filter((i) => this.find.shows(i)));
+    return map;
+  });
+
+  /** Text filter + semantic hits; `find.relatedIds` marks cards shown only by the semantic index. */
+  protected readonly find = issueSearch(() => this.search());
 
   constructor() {
     effect(() => {
@@ -194,15 +214,20 @@ export class Backlog {
   }
 
   protected points(key: string): number {
-    return (this.lists().get(key) ?? []).reduce((n, i) => n + i.storyPoints, 0);
+    return (this.byEpic().get(key) ?? []).reduce((n, i) => n + i.storyPoints, 0);
   }
 
   protected async drop(ev: CdkDragDrop<string>): Promise<void> {
     const issue = ev.item.data as Issue;
     const target = ev.container.data;
     const sprintId = target === BACKLOG ? '' : target;
-    const ranks = (this.lists().get(target) ?? []).filter((i) => i.id !== issue.id).map((i) => i.rank);
-    const rank = rankAt(ranks, ev.currentIndex);
+    // Neighbours come from what is shown, but the rank must fit among every issue in the target list.
+    const shown = (this.lists().get(target) ?? []).filter((i) => i.id !== issue.id).map((i) => i.rank);
+    const all = this.issues()
+      .filter((i) => i.type !== IssueType.EPIC && i.id !== issue.id && (i.sprintId || BACKLOG) === target)
+      .map((i) => i.rank)
+      .sort((x, y) => x - y);
+    const rank = rankAmong(all, shown, ev.currentIndex);
     if (sprintId === issue.sprintId && rank === issue.rank) return;
 
     const before = this.issues();
