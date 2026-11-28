@@ -1,13 +1,22 @@
 import { Component, inject, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { AuthStore } from '../../core/auth.store';
-import { errorMessage } from '../../core/rpc.service';
+import { Rpc } from '../../core/rpc.service';
+
+/** Messages for the `?error=` codes the backend's /auth/google/callback redirects with. */
+const ERRORS: Record<string, string> = {
+  not_allowed: 'This Google account is not allowed to use this workspace.',
+  unverified: 'Your Google account email is not verified.',
+  denied: 'Sign-in was cancelled.',
+  state: 'The sign-in session expired. Please try again.',
+  exchange: 'Google sign-in failed. Please try again.',
+  server: 'Something went wrong on the server. Please try again.',
+};
 
 @Component({
   selector: 'app-login',
-  imports: [FormsModule, MatIconModule],
+  imports: [MatIconModule],
   styles: `
     .wrap { min-height: 100dvh; display: grid; place-items: center; padding: 16px; box-sizing: border-box; }
     .card { width: 100%; max-width: 400px; padding: 24px; }
@@ -16,65 +25,66 @@ import { errorMessage } from '../../core/rpc.service';
     .logo mat-icon { font-size: 20px; width: 20px; height: 20px; }
     h1 { margin: 0; font: 600 24px/32px Roboto, sans-serif; }
     .lead { margin: 8px 0 20px; font: 400 14px/20px Roboto, sans-serif; }
-    .fld { margin-bottom: 14px; }
-    .hint { margin: 6px 0 0; font: 400 12px/16px Roboto, sans-serif; }
-    .go { width: 100%; margin-top: 6px; }
-    .demo { margin: 16px 0 12px; padding: 8px 12px; background: var(--mat-sys-surface-container-low); font: 400 12px/16px Roboto, sans-serif; letter-spacing: .2px; color: var(--mat-sys-on-surface-variant); }
-    .alt { display: block; width: 100%; margin-top: 16px; padding: 8px 0 0; border: 0; border-top: 1px solid var(--mat-sys-outline-variant); background: none;
-      color: var(--mat-sys-on-primary-container); cursor: pointer; font: 500 12px/16px Roboto, sans-serif; letter-spacing: .2px; }
-    .alt:hover { text-decoration: underline; }
+    .google { width: 100%; gap: 12px; }
+    .google svg { width: 18px; height: 18px; flex: none; }
+    .err { margin: 0 0 16px; padding: 8px 12px; border-radius: 8px; font: 400 13px/18px Roboto, sans-serif;
+      background: color-mix(in srgb, var(--mat-sys-error) 10%, transparent); color: var(--mat-sys-error); }
+    .note { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--mat-sys-outline-variant); text-align: center; font: 400 12px/16px Roboto, sans-serif; letter-spacing: .2px; }
   `,
   template: `
     <div class="wrap">
       <div class="panel-card card">
         <div class="brand"><span class="logo"><mat-icon>view_kanban</mat-icon></span>Scrum</div>
-        <h1>{{ registering() ? 'Create account' : 'Sign in' }}</h1>
-        <p class="lead muted">{{ registering() ? 'Set up your personal Scrum workspace.' : 'Enter your workspace credentials to continue.' }}</p>
-        <form (ngSubmit)="submit()" #f="ngForm">
-          @if (registering()) {
-            <div class="fld"><label class="flabel" for="l-name">Name</label>
-              <input id="l-name" class="input" name="name" placeholder="Alex Rivera" [(ngModel)]="name" autocomplete="name" /></div>
-          }
-          <div class="fld"><label class="flabel" for="l-email">Email</label>
-            <input id="l-email" class="input" type="email" name="email" [placeholder]="registering() ? 'alex@example.com' : 'demo@example.com'" [(ngModel)]="email" required autocomplete="email" /></div>
-          <div class="fld"><label class="flabel" for="l-pw">Password</label>
-            <input id="l-pw" class="input" type="password" name="password" [placeholder]="registering() ? 'Create a password' : 'Password'" [(ngModel)]="password" required minlength="8"
-                   [autocomplete]="registering() ? 'new-password' : 'current-password'" />
-            @if (registering()) { <p class="hint muted">At least 8 characters</p> }
-          </div>
-          @if (error()) { <p class="error-text" role="alert">{{ error() }}</p> }
-          <button class="btn go" type="submit" [disabled]="busy() || f.invalid">{{ registering() ? 'Create account' : 'Sign in' }}</button>
-        </form>
-        @if (!registering()) { <p class="box demo">Demo: demo&#64;example.com / password123</p> }
-        <button class="alt" type="button" (click)="registering.set(!registering()); error.set('')">
-          {{ registering() ? 'Already have an account? Sign in' : 'Create an account' }}
+        <h1>Sign in</h1>
+        <p class="lead muted">Continue with your Google account to open your workspace.</p>
+        @if (message()) { <p class="err" role="alert">{{ message() }}</p> }
+        @if (enabled() === false) {
+          <p class="err" role="alert">Google sign-in is not configured on this server.</p>
+        }
+        <button class="btn outline google" type="button" (click)="signIn()" [disabled]="enabled() !== true">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/>
+            <path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/>
+            <path fill="#FBBC05" d="M10.5 28.7a14.5 14.5 0 0 1 0-9.4l-7.9-6.1a24 24 0 0 0 0 21.6l7.9-6.1z"/>
+            <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/>
+          </svg>
+          Continue with Google
         </button>
+        <p class="note muted">Access is limited to approved accounts.</p>
       </div>
     </div>
   `,
 })
 export class Login {
+  private readonly rpc = inject(Rpc);
   private readonly auth = inject(AuthStore);
   private readonly router = inject(Router);
 
-  protected name = '';
-  protected email = '';
-  protected password = '';
-  protected readonly registering = signal(false);
-  protected readonly busy = signal(false);
-  protected readonly error = signal('');
+  protected readonly enabled = signal<boolean | null>(null);
+  protected readonly message = signal('');
 
-  protected async submit(): Promise<void> {
-    this.busy.set(true);
-    this.error.set('');
-    try {
-      if (this.registering()) await this.auth.register(this.name, this.email, this.password);
-      else await this.auth.login(this.email, this.password);
+  constructor() {
+    const code = inject(ActivatedRoute).snapshot.queryParamMap.get('error');
+    if (code) this.message.set(ERRORS[code] ?? ERRORS['server']);
+    void this.init();
+  }
+
+  private async init(): Promise<void> {
+    // Already signed in (e.g. opened /login again): go straight to the app.
+    await this.auth.restore();
+    if (this.auth.loggedIn()) {
       await this.router.navigateByUrl('/board');
-    } catch (e) {
-      this.error.set(errorMessage(e));
-    } finally {
-      this.busy.set(false);
+      return;
     }
+    try {
+      this.enabled.set((await this.rpc.auth.getAuthConfig({})).googleOauthEnabled);
+    } catch {
+      this.enabled.set(false);
+    }
+  }
+
+  /** Full-page navigation: Google's consent screen cannot run inside an XHR. */
+  protected signIn(): void {
+    window.location.href = '/auth/google/login';
   }
 }

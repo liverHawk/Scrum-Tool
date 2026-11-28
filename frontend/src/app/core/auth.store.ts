@@ -21,14 +21,6 @@ export class AuthStore {
     return this.restored;
   }
 
-  async login(email: string, password: string): Promise<void> {
-    this.user.set((await this.rpc.auth.login({ email, password })).user ?? null);
-  }
-
-  async register(name: string, email: string, password: string): Promise<void> {
-    this.user.set((await this.rpc.auth.register({ name, email, password })).user ?? null);
-  }
-
   async logout(): Promise<void> {
     try {
       await this.rpc.auth.logout({});

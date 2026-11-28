@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"golang.org/x/crypto/bcrypt"
 )
 
 func SeedIfEmpty(ctx context.Context, s *Store) error {
@@ -21,11 +20,6 @@ func SeedIfEmpty(ctx context.Context, s *Store) error {
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339)
 
-	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcrypt.DefaultCost)
-	if err != nil {
-		return fmt.Errorf("hash demo password: %w", err)
-	}
-
 	demoID := uuid.NewString()
 	aliceID := uuid.NewString()
 
@@ -38,14 +32,14 @@ func SeedIfEmpty(ctx context.Context, s *Store) error {
 	// Users
 	_, err = tx.Exec(ctx,
 		`INSERT INTO users (id, email, password_hash, name, avatar_url, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		demoID, "demo@example.com", string(hash), "Demo Scrum Master", "", nowStr,
+		demoID, "demo@example.com", "", "Demo Scrum Master", "", nowStr,
 	)
 	if err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO users (id, email, password_hash, name, avatar_url, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		aliceID, "alice@example.com", string(hash), "Alice Engineer", "", nowStr,
+		aliceID, "alice@example.com", "", "Alice Engineer", "", nowStr,
 	)
 	if err != nil {
 		return err

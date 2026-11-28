@@ -9,8 +9,9 @@ proto:
 		--es_out=frontend/src/gen --es_opt=target=ts \
 		proto/jira/v1/jira.proto
 
+# Loads ../.env (if present) into the environment first; Go does not read .env by itself.
 dev-backend:
-	cd backend && go run ./cmd/server
+	cd backend && set -a && { [ ! -f ../.env ] || . ../.env; } && set +a && go run ./cmd/server
 
 dev-frontend:
 	cd frontend && npm start

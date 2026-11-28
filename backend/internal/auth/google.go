@@ -1,0 +1,261 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/google"
+
+	"jira/backend/internal/db"
+)
+
+const (
+	googleUserInfoURL = "https://openidconnect.googleapis.com/v1/userinfo"
+	flowCookie        = "jira_oauth"
+	flowTTL           = 10 * time.Minute
+	loginPath         = "/auth/google/login"
+	callbackPath      = "/auth/google/callback"
+)
+
+// GoogleConfig configures the Google sign-in flow.
+type GoogleConfig struct {
+	ClientID     string
+	ClientSecret string
+	// RedirectURL must match the "Authorized redirect URI" registered in Google Cloud Console.
+	RedirectURL string
+	// Allowed lists the accounts that may sign in: exact emails, or "@domain.com" for a whole domain.
+	// An empty list denies everyone (fail closed).
+	Allowed      []string
+	SecureCookie bool
+
+	// Overridable for tests.
+	Endpoint    oauth2.Endpoint
+	UserInfoURL string
+	HTTPClient  *http.Client
+}
+
+// Google serves the OAuth 2.0 authorization-code flow (with PKCE) and turns a verified Google identity
+// into a local user + session.
+type Google struct {
+	cfg     oauth2.Config
+	store   *db.Store
+	allowed []string
+	secure  bool
+	info    string
+	client  *http.Client
+}
+
+// NewGoogle builds the handler set. It returns nil when no client id/secret is configured.
+func NewGoogle(store *db.Store, c GoogleConfig) *Google {
+	if c.ClientID == "" || c.ClientSecret == "" {
+		return nil
+	}
+	ep := c.Endpoint
+	if ep.AuthURL == "" {
+		ep = google.Endpoint
+	}
+	info := c.UserInfoURL
+	if info == "" {
+		info = googleUserInfoURL
+	}
+	allowed := make([]string, 0, len(c.Allowed))
+	for _, a := range c.Allowed {
+		if a = strings.ToLower(strings.TrimSpace(a)); a != "" {
+			allowed = append(allowed, a)
+		}
+	}
+	return &Google{
+		cfg: oauth2.Config{
+			ClientID: c.ClientID, ClientSecret: c.ClientSecret, RedirectURL: c.RedirectURL,
+			Endpoint: ep, Scopes: []string{"openid", "email", "profile"},
+		},
+		store: store, allowed: allowed, secure: c.SecureCookie, info: info,
+		client: c.HTTPClient,
+	}
+}
+
+// AllowedEmail reports whether the address matches the allow-list.
+func AllowedEmail(allowed []string, email string) bool {
+	email = strings.ToLower(strings.TrimSpace(email))
+	for _, a := range allowed {
+		if strings.HasPrefix(a, "@") {
+			if strings.HasSuffix(email, a) {
+				return true
+			}
+		} else if email == a {
+			return true
+		}
+	}
+	return false
+}
+
+// Routes mounts the login and callback endpoints.
+func (g *Google) Routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+loginPath, g.login)
+	mux.HandleFunc("GET "+callbackPath, g.callback)
+}
+
+func randomHex(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func (g *Google) flowCookie(value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name: flowCookie, Value: value, Path: "/auth/google", MaxAge: maxAge,
+		HttpOnly: true, Secure: g.secure, SameSite: http.SameSiteLaxMode,
+	}
+}
+
+func (g *Google) login(w http.ResponseWriter, r *http.Request) {
+	state, err := randomHex(16)
+	if err != nil {
+		g.fail(w, r, "server", err)
+		return
+	}
+	verifier := oauth2.GenerateVerifier()
+	// state and PKCE verifier travel in a short-lived HttpOnly cookie bound to this browser.
+	http.SetCookie(w, g.flowCookie(state+"."+verifier, int(flowTTL.Seconds())))
+	http.Redirect(w, r, g.cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier),
+		oauth2.SetAuthURLParam("prompt", "select_account")), http.StatusFound)
+}
+
+type userInfo struct {
+	Sub           string `json:"sub"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Name          string `json:"name"`
+	Picture       string `json:"picture"`
+}
+
+func (g *Google) callback(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if g.client != nil {
+		ctx = context.WithValue(ctx, oauth2.HTTPClient, g.client)
+	}
+	// The flow cookie is single-use.
+	cookie, cerr := r.Cookie(flowCookie)
+	http.SetCookie(w, g.flowCookie("", -1))
+	if e := r.URL.Query().Get("error"); e != "" {
+		g.fail(w, r, "denied", fmt.Errorf("google returned %q", e))
+		return
+	}
+	state, verifier, ok := strings.Cut(cookieValue(cookie, cerr), ".")
+	if !ok || state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(r.URL.Query().Get("state"))) != 1 {
+		g.fail(w, r, "state", errors.New("state mismatch"))
+		return
+	}
+	tok, err := g.cfg.Exchange(ctx, r.URL.Query().Get("code"), oauth2.VerifierOption(verifier))
+	if err != nil {
+		g.fail(w, r, "exchange", err)
+		return
+	}
+	ui, err := g.fetchUserInfo(ctx, tok)
+	if err != nil {
+		g.fail(w, r, "exchange", err)
+		return
+	}
+	if !ui.EmailVerified || ui.Email == "" || ui.Sub == "" {
+		g.fail(w, r, "unverified", fmt.Errorf("unverified google identity %q", ui.Email))
+		return
+	}
+	if !AllowedEmail(g.allowed, ui.Email) {
+		g.fail(w, r, "not_allowed", fmt.Errorf("%s is not on the allow-list", ui.Email))
+		return
+	}
+	userID, err := g.upsertUser(ctx, ui)
+	if err != nil {
+		g.fail(w, r, "server", err)
+		return
+	}
+	token, expires, err := CreateSession(ctx, g.store, userID)
+	if err != nil {
+		g.fail(w, r, "server", err)
+		return
+	}
+	w.Header().Add("Set-Cookie", CookieHeader(token, expires, g.secure))
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func cookieValue(c *http.Cookie, err error) string {
+	if err != nil || c == nil {
+		return ""
+	}
+	return c.Value
+}
+
+func (g *Google) fetchUserInfo(ctx context.Context, tok *oauth2.Token) (*userInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.info, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := oauth2.NewClient(ctx, oauth2.StaticTokenSource(tok)).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("userinfo: status %d", resp.StatusCode)
+	}
+	var ui userInfo
+	if err := json.NewDecoder(resp.Body).Decode(&ui); err != nil {
+		return nil, err
+	}
+	ui.Email = strings.ToLower(strings.TrimSpace(ui.Email))
+	return &ui, nil
+}
+
+// upsertUser finds the user by Google subject, then by email (linking the subject), else creates one.
+func (g *Google) upsertUser(ctx context.Context, ui *userInfo) (string, error) {
+	var id string
+	err := g.store.QueryRow(ctx, `SELECT id FROM users WHERE google_sub = ?`, ui.Sub).Scan(&id)
+	if err == nil {
+		_, err = g.store.Exec(ctx, `UPDATE users SET name = ?, avatar_url = ? WHERE id = ?`, nameOr(ui), ui.Picture, id)
+		return id, err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	err = g.store.QueryRow(ctx, `SELECT id FROM users WHERE email = ?`, ui.Email).Scan(&id)
+	switch {
+	case err == nil:
+		_, err = g.store.Exec(ctx, `UPDATE users SET google_sub = ?, name = ?, avatar_url = ? WHERE id = ?`, ui.Sub, nameOr(ui), ui.Picture, id)
+		return id, err
+	case !errors.Is(err, sql.ErrNoRows):
+		return "", err
+	}
+	id = uuid.NewString()
+	_, err = g.store.Exec(ctx,
+		`INSERT INTO users (id, email, password_hash, name, avatar_url, google_sub, created_at) VALUES (?, ?, '', ?, ?, ?, ?)`,
+		id, ui.Email, nameOr(ui), ui.Picture, ui.Sub, time.Now().UTC().Format(time.RFC3339))
+	return id, err
+}
+
+func nameOr(ui *userInfo) string {
+	if n := strings.TrimSpace(ui.Name); n != "" {
+		return n
+	}
+	return strings.SplitN(ui.Email, "@", 2)[0]
+}
+
+// fail logs the cause server-side and sends the browser back to the login page with a short code.
+func (g *Google) fail(w http.ResponseWriter, r *http.Request, code string, cause error) {
+	log.Printf("google sign-in failed (%s): %v", code, cause)
+	http.Redirect(w, r, "/login?error="+url.QueryEscape(code), http.StatusFound)
+}
